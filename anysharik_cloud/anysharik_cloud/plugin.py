@@ -7,7 +7,7 @@
 # name = "AnySharik"
 # description = "Anycubic Cloud printer control, printing and telemetry"
 # author = "AnySharik"
-# version = "0.3.27"
+# version = "0.3.28"
 # ///
 from __future__ import annotations
 
@@ -2929,9 +2929,10 @@ def _build_orca_push_status(printer, raw_status=None, seq_id="0") -> dict:
         "nozzle_diameter": "0.4",
         "wifi_signal": "-50dBm",
         "stg_cur": 0 if gcode_state == "RUNNING" else 255,
-        "home_flag": 256,
+        "home_flag": (1 << 8) | (1 << 16),
         "sdcard": True,
         "support_send_to_sd": True,
+        "support_bed_leveling": 1,
         "vt_tray": vt_tray,
     }
 
@@ -2976,6 +2977,79 @@ def _build_orca_push_status(printer, raw_status=None, seq_id="0") -> dict:
     return {"print": print_obj}
 
 
+def _hex_to_rgb(hex_color: str) -> list[int]:
+    clean = str(hex_color or "").strip().lstrip("#")
+    if len(clean) >= 6:
+        try:
+            return [int(clean[0:2], 16), int(clean[2:4], 16), int(clean[4:6], 16)]
+        except ValueError:
+            pass
+    return [255, 255, 255]
+
+
+def _parse_ams_mapping(raw_mapping) -> list[int]:
+    if isinstance(raw_mapping, (list, tuple)):
+        items = raw_mapping
+    elif isinstance(raw_mapping, str) and raw_mapping.strip():
+        try:
+            parsed = json.loads(raw_mapping)
+            items = parsed if isinstance(parsed, list) else []
+        except ValueError:
+            items = []
+    else:
+        items = []
+    result = []
+    for item in items:
+        try:
+            result.append(int(item))
+        except (TypeError, ValueError):
+            result.append(-1)
+    return result
+
+
+def _build_anycubic_print_options(params, raw_status=None):
+    bed_leveling = bool(getattr(params, "task_bed_leveling", False)) or int(getattr(params, "auto_bed_leveling", 0) or 0) > 0
+    flow_cali = bool(getattr(params, "task_flow_cali", False)) or int(getattr(params, "auto_flow_cali", 0) or 0) > 0
+    timelapse = bool(getattr(params, "task_record_timelapse", False))
+    task_settings = {
+        "ai_detect": 0,
+        "camera_timelapse": 1 if timelapse else 0,
+        "auto_leveling": 1 if bed_leveling else 0,
+        "flow_calibration": 1 if flow_cali else 0,
+    }
+
+    use_ams = getattr(params, "task_use_ams", None)
+    mapping = _parse_ams_mapping(getattr(params, "ams_mapping", ""))
+    ams_info = None
+    if mapping and use_ams is not False:
+        norm = _normalize_status(raw_status) if isinstance(raw_status, dict) else {}
+        slots = norm.get("slots") if isinstance(norm.get("slots"), list) else []
+        box_mapping = []
+        for paint_idx, ams_idx in enumerate(mapping):
+            if ams_idx < 0:
+                continue
+            slot = slots[ams_idx] if ams_idx < len(slots) and isinstance(slots[ams_idx], dict) else {}
+            s_type = str(slot.get("type") or "").strip()
+            if not s_type or s_type.lower() == "empty":
+                s_type = "PLA"
+            color = _hex_to_rgb(slot.get("color", ""))
+            box_mapping.append({
+                "paint_index": paint_idx,
+                "ams_index": ams_idx,
+                "paint_color": color,
+                "ams_color": color,
+                "material_type": s_type,
+                "filament_used": 0,
+            })
+        if box_mapping:
+            ams_info = {
+                "use_ams": True,
+                "ams_box_mapping": box_mapping,
+            }
+
+    return task_settings, ams_info
+
+
 class CloudAgent(orca.printer_agent.PrinterAgentBase):
     STATUS_CACHE_TTL = 5.0
 
@@ -2994,7 +3068,7 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
         return "AnySharik printer agent"
 
     def get_agent_info(self):
-        return orca.printer_agent.AgentInfo(AGENT_ID, "AnySharik", "0.3.27", "Anycubic Cloud")
+        return orca.printer_agent.AgentInfo(AGENT_ID, "AnySharik", "0.3.28", "Anycubic Cloud")
 
     def _cb(self, name, fn):
         self.callbacks[name] = fn
@@ -3276,12 +3350,17 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
         if printer_id != self.selected:
             self.select(printer_id)
         path, tmp = extract_gcode(params.filename, getattr(params, "plate_index", 0))
+        cached = getattr(self, "_status_cache", {}).get(printer_id)
+        raw_status = cached[1] if cached else None
+        task_settings, ams_info = _build_anycubic_print_options(params, raw_status)
         try:
             CloudApi(state["token"]).upload_and_print(
                 printer_id,
                 path,
                 start,
                 lambda p, m: update_fn(1, p, m) if update_fn else None,
+                task_settings=task_settings,
+                ams_info=ams_info,
             )
             return 0
         except CloudError:

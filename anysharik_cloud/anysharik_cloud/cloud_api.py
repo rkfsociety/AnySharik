@@ -108,7 +108,7 @@ class CloudApi:
             "data": None, "ams_info": None, "settings": settings,
         })
 
-    def upload_and_print(self, printer_id, path: Path, start=True, progress=None):
+    def upload_and_print(self, printer_id, path: Path, start=True, progress=None, task_settings=None, ams_info=None):
         size = path.stat().st_size
         lock = self.request("POST", "/v2/cloud_storage/lockStorageSpace", {
             "size": size, "name": path.name, "is_temp_file": int(start),
@@ -129,11 +129,14 @@ class CloudApi:
                 raise CloudError("Cloud did not register the uploaded file")
             if start:
                 if progress: progress(95, "Starting print")
+                merged_settings = {"ai_detect": 0, "camera_timelapse": 0}
+                if isinstance(task_settings, dict):
+                    merged_settings.update(task_settings)
                 self.request("POST", "/work/operation/sendOrder", {
                     "order_id": 1, "printer_id": int(printer_id), "project_id": 0,
                     "data": {"filetype": 0, "file_id": int(file_id), "is_delete_file": 1,
-                             "project_type": 1, "task_settings": {"ai_detect": 0, "camera_timelapse": 0}},
-                    "ams_info": None, "settings": None,
+                             "project_type": 1, "task_settings": merged_settings},
+                    "ams_info": ams_info, "settings": None,
                 })
             if progress: progress(100, "Done")
         except Exception:
