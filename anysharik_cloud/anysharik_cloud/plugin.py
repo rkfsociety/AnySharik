@@ -7,7 +7,7 @@
 # name = "AnySharik"
 # description = "Anycubic Cloud printer control, printing and telemetry"
 # author = "AnySharik"
-# version = "0.3.29"
+# version = "0.3.30"
 # ///
 from __future__ import annotations
 
@@ -37,12 +37,24 @@ from .cloud_api import CloudApi, CloudError
 from .cloud_mqtt import MqttTelemetry
 
 def _resolve_data_dir(root: Path = None) -> Path:
-    """Return persistent plugin data dir outside __whl_extracted__ when running in OrcaSlicer."""
+    """Return persistent plugin data dir outside orca_plugins so updates never wipe state.json."""
     base = root or Path(__file__).resolve().parent
+    for parent in base.parents:
+        if parent.name == "orca_plugins":
+            return parent.parent / "anysharik_cloud_data"
     for parent in base.parents:
         if parent.name == "__whl_extracted__":
             return parent.parent
     return base
+
+
+def _legacy_state_paths(root: Path) -> list[Path]:
+    paths = [root / "state.json"]
+    for parent in root.parents:
+        if parent.name == "__whl_extracted__":
+            paths.insert(0, parent.parent / "state.json")
+            break
+    return paths
 
 
 ROOT = Path(__file__).resolve().parent
@@ -72,8 +84,10 @@ def load_state():
     state = _parse_state_file(STATE_FILE)
     if state is not None:
         return state
-    if LEGACY_STATE_FILE != STATE_FILE:
-        legacy = _parse_state_file(LEGACY_STATE_FILE)
+    for candidate in _legacy_state_paths(ROOT):
+        if candidate == STATE_FILE:
+            continue
+        legacy = _parse_state_file(candidate)
         if legacy is not None:
             save_state(legacy)
             return legacy
@@ -3136,7 +3150,7 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
         return "AnySharik printer agent"
 
     def get_agent_info(self):
-        return orca.printer_agent.AgentInfo(AGENT_ID, "AnySharik", "0.3.29", "Anycubic Cloud")
+        return orca.printer_agent.AgentInfo(AGENT_ID, "AnySharik", "0.3.30", "Anycubic Cloud")
 
     def _cb(self, name, fn):
         self.callbacks[name] = fn
