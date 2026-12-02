@@ -7,7 +7,7 @@
 # name = "AnySharik"
 # description = "Anycubic Cloud printer control, printing and telemetry"
 # author = "AnySharik"
-# version = "0.3.28"
+# version = "0.3.29"
 # ///
 from __future__ import annotations
 
@@ -337,18 +337,19 @@ def _extract_ace_status(sources):
         empty = int(item.get("status") or 0) == 4 or not item.get("type")
         slots.append({"type": "Empty" if empty else str(item.get("type")), "color": "" if empty else _rgb_to_hex(item.get("color"))})
     dry_raw = ace.get("drying_status") if isinstance(ace.get("drying_status"), dict) else None
-    ace_temp = _to_number(ace.get("temp") if ace.get("temp") is not None else ace.get("curr_temp"))
+    ace_temp = _to_number(_pick_value((ace, dry_raw or {}), "temp", "curr_temp", "current_temp"))
     drying = None
     if dry_raw is not None or ace_temp is not None:
         dry_obj = dry_raw or {}
         remain = int(dry_obj.get("remain_time") or 0)
         drying = {
             "on": int(dry_obj.get("status") or 0) == 1,
-            "cur": ace_temp,
             "target": _to_number(dry_obj.get("target_temp")) or 55,
             "hours": round(remain / 60, 1) if remain else round(int(dry_obj.get("duration") or 480) / 60, 1),
             "remain_min": remain,
         }
+        if ace_temp is not None:
+            drying["cur"] = ace_temp
     return (slots or None), drying, ext_spool
 
 
@@ -363,9 +364,14 @@ def _normalize_status(payload):
     parameter = _pick_dict(inner, "parameter")
     if parameter is inner:
         parameter = _pick_dict(payload, "parameter")
+    settings = project.get("settings") if isinstance(project.get("settings"), dict) else (
+        inner.get("settings") if isinstance(inner.get("settings"), dict) else (
+            payload.get("settings") if isinstance(payload.get("settings"), dict) else {}
+        )
+    )
     ace_raw = _pick_value((inner, payload), "multi_color_box")
     ace_dict = ace_raw[0] if isinstance(ace_raw, list) and ace_raw else (ace_raw if isinstance(ace_raw, dict) else {})
-    sources = (inner, parameter, project, ace_dict, payload)
+    sources = (inner, parameter, settings, project, ace_dict, payload)
 
     raw_state = _pick_value(sources, "state", "print_status", "status_text", "device_status", "msg", "status")
     state_map = {"0": "Idle", "1": "Ready", "2": "Offline"}
@@ -390,6 +396,9 @@ def _normalize_status(payload):
     nozzle_target = _to_number(_pick_value(sources, "nozzle_target", "target_nozzle_temp"))
     bed = _to_number(_pick_value(sources, "bed", "bed_temp", "hotbed_temp", "curr_hotbed_temp"))
     bed_target = _to_number(_pick_value(sources, "bed_target", "target_hotbed_temp", "target_bed_temp"))
+    fan_model = _to_number(_pick_value(sources, "fan_speed_pct", "model_fan_speed", "fan_model"))
+    fan_aux = _to_number(_pick_value(sources, "aux_fan_speed_pct", "aux_fan_speed", "fan_aux"))
+    fan_exhaust = _to_number(_pick_value(sources, "box_fan_level", "exhaust_fan_speed_pct", "fan_exhaust"))
     slots, drying, ext_spool = _extract_ace_status((inner, payload))
 
     result = {
@@ -401,6 +410,12 @@ def _normalize_status(payload):
         "bed": bed,
         "bed_target": bed_target,
     }
+    if fan_model is not None:
+        result["fan_model"] = max(0, min(100, int(round(fan_model))))
+    if fan_aux is not None:
+        result["fan_aux"] = max(0, min(100, int(round(fan_aux))))
+    if fan_exhaust is not None:
+        result["fan_exhaust"] = max(0, min(100, int(round(fan_exhaust))))
     if slots is not None:
         result["slots"] = slots
     if drying is not None:
@@ -2115,7 +2130,7 @@ button.danger.armed {
     <div class="metric-sub">Popular materials</div>
     <div class="preset-grid" id="dry-presets"></div>
     <div class="dry-summary" style="cursor:default">
-      <span><span class="k" style="color:var(--muted)">Drying temp (max 55&deg;C)</span><br><input id="dry-modal-temp-input" type="number" min="25" max="55" value="55" style="width:72px;padding:4px 8px;border-radius:6px;border:1px solid var(--border);background:var(--bg);color:var(--fg);font-weight:700"> &deg;C</span>
+      <span><span class="k" style="color:var(--muted)">Drying temp (max 60&deg;C)</span><br><input id="dry-modal-temp-input" type="number" min="25" max="60" value="55" style="width:72px;padding:4px 8px;border-radius:6px;border:1px solid var(--border);background:var(--bg);color:var(--fg);font-weight:700"> &deg;C</span>
       <span><span class="k" style="color:var(--muted)">Duration</span><br><input id="dry-modal-hours-input" type="number" min="1" max="24" value="8" style="width:64px;padding:4px 8px;border-radius:6px;border:1px solid var(--border);background:var(--bg);color:var(--fg);font-weight:700"> h</span>
     </div>
     <div class="modal-actions" style="justify-content:flex-end">
@@ -2453,14 +2468,26 @@ function saveMaterialSlot() {
 }
 
 function toggleDrying() {
-  showBanner("ACE Pro drying control via Cloud API is not supported yet.", "error");
+  const chosen = app.printers.find(p => Number(p.id) === Number(app.selected));
+  if (!chosen || !chosen.online) return;
+  const nextOn = !app.drying.on;
+  const temp = Math.max(25, Math.min(60, Math.round(Number(app.drying.target) || 55)));
+  const hours = Math.max(1, Math.min(24, Math.round(Number(app.drying.hours) || 8)));
+  app.drying.on = nextOn;
+  renderMaterials();
+  orca.postMessage({
+    action: "set_drying",
+    on: nextOn,
+    target_temp: temp,
+    duration_min: hours * 60,
+  });
 }
 
 function openDryingModal() {
   q("dry-presets").innerHTML = DRY_PRESETS.map((p, idx) =>
     `<button class="preset-chip ${p.name === app.drying.preset ? "active" : ""}" onclick="selectDryPreset(${idx})">${esc(p.name)}</button>`
   ).join("");
-  q("dry-modal-temp-input").value = String(Math.min(55, Number(app.drying.target) || 55));
+  q("dry-modal-temp-input").value = String(Math.max(25, Math.min(60, Number(app.drying.target) || 55)));
   q("dry-modal-hours-input").value = String(Math.max(1, Math.min(24, Math.round(Number(app.drying.hours) || 8))));
   q("drying-modal").classList.add("open");
 }
@@ -2471,19 +2498,25 @@ function selectDryPreset(idx) {
   const p = DRY_PRESETS[idx];
   if (!p) return;
   app.drying.preset = p.name;
-  app.drying.target = Math.min(55, p.temp);
+  app.drying.target = Math.max(25, Math.min(60, p.temp));
   app.drying.hours = p.hours;
   openDryingModal();
 }
 
 function saveDryingSettings() {
-  const temp = Math.max(25, Math.min(55, Math.round(Number(q("dry-modal-temp-input").value) || 55)));
+  const temp = Math.max(25, Math.min(60, Math.round(Number(q("dry-modal-temp-input").value) || 55)));
   const hours = Math.max(1, Math.min(24, Math.round(Number(q("dry-modal-hours-input").value) || 8)));
   app.drying.target = temp;
   app.drying.hours = hours;
+  app.drying.on = true;
   closeDryingModal();
   renderMaterials();
-  showBanner("ACE Pro drying control via Cloud API is not supported yet (max 55°C).", "error");
+  orca.postMessage({
+    action: "set_drying",
+    on: true,
+    target_temp: temp,
+    duration_min: hours * 60,
+  });
 }
 
 function openControlModal() {
@@ -2523,14 +2556,23 @@ function applyTargetValue(key, val) {
 }
 
 function saveControlModal() {
-  applyTargetValue("nozzle", q("cm-nozzle").value);
-  applyTargetValue("bed", q("cm-bed").value);
+  const nozzle = applyTargetValue("nozzle", q("cm-nozzle").value);
+  const bed = applyTargetValue("bed", q("cm-bed").value);
   applyTargetValue("chamber", q("cm-chamber").value);
-  applyTargetValue("fan_model", q("cm-fan-model").value);
-  applyTargetValue("fan_aux", q("cm-fan-aux").value);
-  applyTargetValue("fan_exhaust", q("cm-fan-exhaust").value);
+  const fanModel = applyTargetValue("fan_model", q("cm-fan-model").value);
+  const fanAux = applyTargetValue("fan_aux", q("cm-fan-aux").value);
+  const fanExhaust = applyTargetValue("fan_exhaust", q("cm-fan-exhaust").value);
   closeControlModal();
-  showBanner("Control targets updated in UI (Cloud API temp/fan write pending).", "ok");
+  orca.postMessage({
+    action: "set_print_settings",
+    settings: {
+      target_nozzle_temp: nozzle,
+      target_hotbed_temp: bed,
+      fan_speed_pct: fanModel,
+      aux_fan_speed_pct: fanAux,
+      box_fan_level: fanExhaust,
+    },
+  });
 }
 
 function editInlineControl(ev, key) {
@@ -2563,7 +2605,19 @@ function editInlineControl(ev, key) {
     host.innerHTML = prevHtml;
     if (save) {
       const n = applyTargetValue(key, nextVal);
-      showBanner("Set " + key.replace("_", " ") + " target to " + n + unit + " (preview).", "ok");
+      const apiKeyMap = {
+        nozzle: "target_nozzle_temp",
+        bed: "target_hotbed_temp",
+        fan_model: "fan_speed_pct",
+        fan_aux: "aux_fan_speed_pct",
+        fan_exhaust: "box_fan_level",
+      };
+      const apiKey = apiKeyMap[key];
+      if (apiKey) {
+        orca.postMessage({ action: "set_print_settings", settings: { [apiKey]: n } });
+      } else {
+        showBanner("Chamber target is not supported by Cloud API.", "error");
+      }
     }
   }
   input.addEventListener("click", e => e.stopPropagation());
@@ -2700,6 +2754,9 @@ function renderStatus(s, isMqtt) {
   if (s.nozzle_target != null) app.targets.nozzle = Number(s.nozzle_target) || 0;
   if (s.bed_target != null) app.targets.bed = Number(s.bed_target) || 0;
   if (s.chamber_target != null) app.targets.chamber = Number(s.chamber_target) || 0;
+  if (s.fan_model != null) app.targets.fan_model = Number(s.fan_model) || 0;
+  if (s.fan_aux != null) app.targets.fan_aux = Number(s.fan_aux) || 0;
+  if (s.fan_exhaust != null) app.targets.fan_exhaust = Number(s.fan_exhaust) || 0;
   const chosen = app.printers.find(p => Number(p.id) === Number(app.selected));
   const isOnline = !chosen || !!chosen.online;
   const progress = Math.max(0, Math.min(100, Number(s.progress) || 0));
@@ -2737,16 +2794,18 @@ function renderStatus(s, isMqtt) {
     setText("temp-chamber", isOnline && s.chamber != null ? s.chamber + "°C" : "--°C");
     setText("temp-chamber-target", "/" + (isOnline && s.chamber_target != null ? s.chamber_target + "°C" : "--"));
     q("bar-chamber").style.width = isOnline ? tempRatio(s.chamber, s.chamber_target) + "%" : "0%";
-    setText("fan-model", isOnline ? "0%" : "--");
-    setText("fan-aux", isOnline ? "0%" : "--");
-    setText("fan-exhaust", isOnline ? "0%" : "--");
+    setText("fan-model", isOnline ? (app.targets.fan_model || 0) + "%" : "--");
+    setText("fan-aux", isOnline ? (app.targets.fan_aux || 0) + "%" : "--");
+    setText("fan-exhaust", isOnline ? (app.targets.fan_exhaust || 0) + "%" : "--");
   }
   if (Array.isArray(s.slots) && s.slots.length) {
     app.slots = s.slots;
     renderMaterials();
   }
   if (s.drying && typeof s.drying === "object") {
-    app.drying = Object.assign({}, app.drying, s.drying);
+    const mergedDry = Object.assign({}, app.drying, s.drying);
+    if (s.drying.cur == null && app.drying.cur != null) mergedDry.cur = app.drying.cur;
+    app.drying = mergedDry;
     renderMaterials();
   }
   if (s.external_spool && typeof s.external_spool === "object") {
@@ -2842,6 +2901,15 @@ class CloudPage(orca.pages.PagesPluginCapabilityBase):
             _agent.refresh_page(self)
         elif action in ("pause", "resume", "stop"):
             _agent.control(action, page=self)
+        elif action == "set_drying":
+            _agent.set_drying(
+                bool(data.get("on")),
+                int(data.get("target_temp") or 55),
+                int(data.get("duration_min") or 480),
+                page=self,
+            )
+        elif action == "set_print_settings":
+            _agent.set_print_settings(data.get("settings") or {}, page=self)
 
 
 def _color_to_orca_rgba(hex_color: str, empty: bool = False) -> str:
@@ -3068,7 +3136,7 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
         return "AnySharik printer agent"
 
     def get_agent_info(self):
-        return orca.printer_agent.AgentInfo(AGENT_ID, "AnySharik", "0.3.28", "Anycubic Cloud")
+        return orca.printer_agent.AgentInfo(AGENT_ID, "AnySharik", "0.3.29", "Anycubic Cloud")
 
     def _cb(self, name, fn):
         self.callbacks[name] = fn
@@ -3331,6 +3399,41 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
             CloudApi(token).control(pid, action)
             if page:
                 page.post_message({"message": f"Command '{action}' sent.", "error": False})
+        except CloudError as exc:
+            if page:
+                page.post_message({"message": str(exc), "error": True})
+
+    def set_drying(self, on: bool, target_temp: int = 55, duration_min: int = 480, page=None):
+        state = load_state()
+        token = state.get("token", "")
+        pid = int(state.get("printer_id") or self.selected or 0)
+        if not token or not pid:
+            if page:
+                page.post_message({"message": "Connect an account and select a printer first.", "error": True})
+            return
+        try:
+            CloudApi(token).set_drying(pid, on, target_temp, duration_min)
+            if page:
+                msg = f"ACE Pro drying started ({target_temp}°C, {round(duration_min / 60, 1)}h)." if on else "ACE Pro drying stopped."
+                page.post_message({"message": msg, "error": False})
+                self.poll_status_for_page(page)
+        except CloudError as exc:
+            if page:
+                page.post_message({"message": str(exc), "error": True})
+
+    def set_print_settings(self, settings: dict, page=None):
+        state = load_state()
+        token = state.get("token", "")
+        pid = int(state.get("printer_id") or self.selected or 0)
+        if not token or not pid:
+            if page:
+                page.post_message({"message": "Connect an account and select a printer first.", "error": True})
+            return
+        try:
+            CloudApi(token).set_print_settings(pid, settings)
+            if page:
+                page.post_message({"message": "Print temperature/fan settings updated.", "error": False})
+                self.poll_status_for_page(page)
         except CloudError as exc:
             if page:
                 page.post_message({"message": str(exc), "error": True})

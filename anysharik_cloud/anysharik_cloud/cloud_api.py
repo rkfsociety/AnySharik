@@ -102,10 +102,10 @@ class CloudApi:
         project = data.get("project") if isinstance(data.get("project"), dict) else data
         return int(project.get("id") or project.get("project_id") or 0)
 
-    def order(self, order_id, printer_id, project_id=0, settings=None):
+    def order(self, order_id, printer_id, project_id=0, settings=None, data=None, ams_info=None):
         return self.request("POST", "/work/operation/sendOrder", {
             "order_id": order_id, "printer_id": int(printer_id), "project_id": int(project_id),
-            "data": None, "ams_info": None, "settings": settings,
+            "data": data, "ams_info": ams_info, "settings": settings,
         })
 
     def upload_and_print(self, printer_id, path: Path, start=True, progress=None, task_settings=None, ams_info=None):
@@ -151,3 +151,36 @@ class CloudApi:
         if action not in ids:
             raise CloudError("Unsupported printer action")
         return self.order(ids[action], printer_id, self.project_id(printer_id))
+
+    def set_drying(self, printer_id, on: bool, target_temp: int = 55, duration_min: int = 480, box_id: int = 0):
+        temp = max(25, min(60, int(target_temp)))
+        duration = max(30, min(1440, int(duration_min))) if on else 0
+        payload = {
+            "multi_color_box": [{
+                "id": int(box_id),
+                "drying_status": {
+                    "status": 1 if on else 0,
+                    "target_temp": temp,
+                    "duration": duration,
+                    "remain_time": None,
+                },
+            }],
+        }
+        return self.order(1207, printer_id, 0, data=payload)
+
+    def set_print_settings(self, printer_id, settings: dict):
+        allowed = (
+            "target_nozzle_temp",
+            "target_hotbed_temp",
+            "fan_speed_pct",
+            "aux_fan_speed_pct",
+            "box_fan_level",
+            "print_speed_mode",
+        )
+        clean = {k: int(v) for k, v in (settings or {}).items() if k in allowed and v is not None}
+        if not clean:
+            raise CloudError("No supported print settings specified")
+        pid = self.project_id(printer_id)
+        if not pid:
+            raise CloudError("Cloud API allows changing temperatures and fans only during an active print")
+        return self.order(6, printer_id, pid, data={"settings": clean})
