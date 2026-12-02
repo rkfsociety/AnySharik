@@ -7,7 +7,7 @@
 # name = "AnySharik"
 # description = "Anycubic Cloud printer control, printing and telemetry"
 # author = "AnySharik"
-# version = "0.3.26"
+# version = "0.3.27"
 # ///
 from __future__ import annotations
 
@@ -2844,7 +2844,141 @@ class CloudPage(orca.pages.PagesPluginCapabilityBase):
             _agent.control(action, page=self)
 
 
+def _color_to_orca_rgba(hex_color: str, empty: bool = False) -> str:
+    if empty:
+        return "00000000"
+    clean = str(hex_color or "").strip().lstrip("#").upper()
+    if len(clean) == 6 and all(ch in "0123456789ABCDEF" for ch in clean):
+        return clean + "FF"
+    if len(clean) == 8 and all(ch in "0123456789ABCDEF" for ch in clean):
+        return clean
+    return "FFFFFFFF"
+
+
+def _build_orca_version_msg(printer, raw_status=None, seq_id="0") -> dict:
+    info = _extract_device_info(printer or {}, raw_status)
+    fw = info.get("firmware") or ""
+    if not fw or fw == "-":
+        fw = "01.00.00.00"
+    sn = info.get("cn") or ""
+    if not sn or sn == "-":
+        sn = str((printer or {}).get("id") or "0")
+    return {
+        "info": {
+            "command": "get_version",
+            "sequence_id": str(seq_id or "0"),
+            "module": [
+                {
+                    "name": "ota",
+                    "sw_ver": fw,
+                    "hw_ver": "1.0",
+                    "sn": sn,
+                }
+            ],
+        }
+    }
+
+
+def _build_orca_push_status(printer, raw_status=None, seq_id="0") -> dict:
+    norm = _normalize_status(raw_status) if isinstance(raw_status, dict) else {
+        "state": "Idle",
+        "progress": 0,
+        "file": "No active print",
+        "nozzle": None,
+        "nozzle_target": None,
+        "bed": None,
+        "bed_target": None,
+    }
+    state_low = str(norm.get("state") or "Idle").strip().lower()
+    if any(k in state_low for k in ("print", "run", "busy")):
+        gcode_state = "RUNNING"
+    elif "paus" in state_low:
+        gcode_state = "PAUSE"
+    elif any(k in state_low for k in ("fail", "err")):
+        gcode_state = "FAILED"
+    elif any(k in state_low for k in ("finish", "done", "complet")):
+        gcode_state = "FINISH"
+    else:
+        gcode_state = "IDLE"
+
+    ext = norm.get("external_spool") if isinstance(norm.get("external_spool"), dict) else None
+    ext_type = str((ext or {}).get("type") or "").strip()
+    ext_empty = not ext_type or ext_type.lower() == "empty"
+    vt_tray = {
+        "id": "254",
+        "tray_type": "" if ext_empty else ext_type,
+        "tray_color": _color_to_orca_rgba((ext or {}).get("color", ""), empty=ext_empty),
+        "tray_info_idx": "",
+        "nozzle_temp_min": "190",
+        "nozzle_temp_max": "260",
+        "remain": 0 if ext_empty else 100,
+        "k": 0.02,
+    }
+
+    print_obj = {
+        "command": "push_status",
+        "msg": 0,
+        "sequence_id": str(seq_id or "0"),
+        "gcode_state": gcode_state,
+        "mc_percent": int(norm.get("progress") or 0),
+        "mc_remaining_time": 0,
+        "nozzle_temper": float(norm["nozzle"]) if norm.get("nozzle") is not None else 0.0,
+        "nozzle_target_temper": float(norm["nozzle_target"]) if norm.get("nozzle_target") is not None else 0.0,
+        "bed_temper": float(norm["bed"]) if norm.get("bed") is not None else 0.0,
+        "bed_target_temper": float(norm["bed_target"]) if norm.get("bed_target") is not None else 0.0,
+        "nozzle_diameter": "0.4",
+        "wifi_signal": "-50dBm",
+        "stg_cur": 0 if gcode_state == "RUNNING" else 255,
+        "home_flag": 256,
+        "sdcard": True,
+        "support_send_to_sd": True,
+        "vt_tray": vt_tray,
+    }
+
+    slots = norm.get("slots")
+    if isinstance(slots, list) and slots:
+        trays = []
+        exist_mask = 0
+        first_loaded = None
+        for idx, slot in enumerate(slots[:4]):
+            s_type = str((slot or {}).get("type") or "").strip()
+            s_empty = not s_type or s_type.lower() == "empty"
+            if not s_empty:
+                exist_mask |= 1 << idx
+                if first_loaded is None:
+                    first_loaded = idx
+            trays.append({
+                "id": str(idx),
+                "tray_type": "" if s_empty else s_type,
+                "tray_color": _color_to_orca_rgba((slot or {}).get("color", ""), empty=s_empty),
+                "tray_info_idx": "",
+                "nozzle_temp_min": "190",
+                "nozzle_temp_max": "260",
+                "remain": 0 if s_empty else 100,
+            })
+        drying = norm.get("drying") if isinstance(norm.get("drying"), dict) else {}
+        print_obj["ams"] = {
+            "ams": [
+                {
+                    "id": "0",
+                    "humidity": "3",
+                    "temp": str(drying.get("cur") if drying.get("cur") is not None else 25),
+                    "tray": trays,
+                }
+            ],
+            "ams_exist_bits": "1",
+            "tray_exist_bits": format(exist_mask, "x"),
+            "tray_now": str(first_loaded) if first_loaded is not None else "255",
+            "tray_tar": "255",
+            "version": 1,
+        }
+
+    return {"print": print_obj}
+
+
 class CloudAgent(orca.printer_agent.PrinterAgentBase):
+    STATUS_CACHE_TTL = 5.0
+
     def __init__(self):
         global _agent
         super().__init__()
@@ -2854,12 +2988,13 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
         self.selected = load_state().get("printer_id", 0)
         self.mqtt = None
         self._page = None
+        self._status_cache = {}
 
     def get_name(self):
         return "AnySharik printer agent"
 
     def get_agent_info(self):
-        return orca.printer_agent.AgentInfo(AGENT_ID, "AnySharik", "0.3.26", "Anycubic Cloud")
+        return orca.printer_agent.AgentInfo(AGENT_ID, "AnySharik", "0.3.27", "Anycubic Cloud")
 
     def _cb(self, name, fn):
         self.callbacks[name] = fn
@@ -2867,13 +3002,60 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
 
     def set_on_ssdp_msg_fn(self, fn): return self._cb("ssdp", fn)
     def set_on_local_connect_fn(self, fn): return self._cb("connect", fn)
-    def set_on_local_message_fn(self, fn): return self._cb("message", fn)
+    def set_on_local_message_fn(self, fn): return self._cb("local_message", fn)
     def set_on_message_fn(self, fn): return self._cb("message", fn)
     def set_on_printer_connected_fn(self, fn): return self._cb("connected", fn)
     def set_on_subscribe_failure_fn(self, fn): return self._cb("failure", fn)
     def set_on_user_message_fn(self, fn): return self._cb("user", fn)
     def set_server_callback(self, fn): return self._cb("server", fn)
     def set_queue_on_main_fn(self, fn): return self._cb("queue", fn)
+
+    def _emit_message(self, dev_id, payload):
+        fn = self.callbacks.get("local_message") or self.callbacks.get("message")
+        if not fn:
+            return
+        try:
+            fn(str(dev_id), json.dumps(payload))
+        except Exception:
+            pass
+
+    def _find_printer(self, printer_id):
+        for p in self.printers:
+            try:
+                if int(p.get("id") or 0) == printer_id:
+                    return p
+            except (TypeError, ValueError):
+                continue
+        return None
+
+    def _fetch_printer_status(self, printer_id, force=False):
+        printer = self._find_printer(printer_id) or {"id": printer_id}
+        cached = self._status_cache.get(printer_id)
+        now = time.monotonic()
+        if cached and not force and (now - cached[0]) < self.STATUS_CACHE_TTL:
+            return printer, cached[1]
+        token = load_state().get("token", "")
+        if token and printer_id:
+            try:
+                raw_status = CloudApi(token).status(printer_id)
+                self._status_cache[printer_id] = (now, raw_status)
+                return printer, raw_status
+            except CloudError:
+                pass
+        return printer, (cached[1] if cached else None)
+
+    def _sync_orca_device(self, dev_id, include_version=True, include_status=True, seq_id="0", force=False):
+        try:
+            printer_id = int(dev_id or self.selected or 0)
+        except (TypeError, ValueError):
+            printer_id = int(self.selected or 0)
+        if not printer_id:
+            return
+        printer, raw_status = self._fetch_printer_status(printer_id, force=force)
+        if include_version:
+            self._emit_message(printer_id, _build_orca_version_msg(printer, raw_status, seq_id=seq_id))
+        if include_status:
+            self._emit_message(printer_id, _build_orca_push_status(printer, raw_status, seq_id=seq_id))
 
     def start_discovery(self, start, sending):
         if not start:
@@ -2891,11 +3073,28 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
             self.refresh()
         except CloudError:
             return -1
+        target_id = 0
         try:
             if getattr(params, "dev_id", ""):
-                self.select(int(params.dev_id))
+                target_id = int(params.dev_id)
         except (TypeError, ValueError):
-            pass
+            target_id = 0
+        if not target_id:
+            target_id = int(self.selected or 0)
+        if not target_id and self.printers:
+            try:
+                target_id = int(self.printers[0].get("id") or 0)
+            except (TypeError, ValueError):
+                target_id = 0
+        if target_id:
+            self.select(target_id)
+            on_connect = self.callbacks.get("connect")
+            if on_connect:
+                try:
+                    on_connect(0, str(target_id), "")
+                except Exception:
+                    pass
+            self._sync_orca_device(target_id, include_version=True, include_status=True)
         return 0 if self.printers else -1
 
     def disconnect_printer(self):
@@ -2963,12 +3162,10 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
         return False
 
     def _mqtt_state(self, payload):
-        fn = self.callbacks.get("message")
-        if fn:
-            try:
-                fn(str(self.selected), json.dumps({"print": {"command": "push_status", "data": payload}}))
-            except Exception:
-                pass
+        if self.selected and isinstance(payload, dict):
+            self._status_cache[self.selected] = (time.monotonic(), payload)
+            printer = self._find_printer(self.selected) or {"id": self.selected}
+            self._emit_message(self.selected, _build_orca_push_status(printer, payload))
         if self._page is not None:
             try:
                 self._page.post_message({"status": _normalize_status(payload), "mqtt": True})
@@ -3021,6 +3218,7 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
                 payload["mqtt"] = False
             try:
                 raw_status = CloudApi(token).status(selected_id)
+                self._status_cache[selected_id] = (time.monotonic(), raw_status)
                 payload["status"] = _normalize_status(raw_status)
             except CloudError:
                 pass
@@ -3042,6 +3240,7 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
             return
         try:
             raw_status = CloudApi(token).status(pid)
+            self._status_cache[pid] = (time.monotonic(), raw_status)
             page.post_message({"status": _normalize_status(raw_status)})
         except CloudError:
             pass
@@ -3111,8 +3310,43 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
     def start_sdcard_print(self, params, update_fn, cancel_fn):
         return self._send_print(params, update_fn, cancel_fn)
 
-    def send_message(self, *args): return 0
-    def send_message_to_printer(self, *args): return 0
+    def _handle_orca_command(self, dev_id="", json_str=""):
+        try:
+            data = json.loads(json_str) if isinstance(json_str, str) and json_str.strip() else {}
+        except (TypeError, ValueError):
+            data = {}
+        if not isinstance(data, dict):
+            return 0
+        target_id = dev_id or str(self.selected or "")
+        info = data.get("info")
+        if isinstance(info, dict) and info.get("command") == "get_version":
+            self._sync_orca_device(target_id, include_version=True, include_status=False, seq_id=info.get("sequence_id", "0"))
+            return 0
+        pushing = data.get("pushing")
+        if isinstance(pushing, dict) and pushing.get("command") in ("pushall", "start"):
+            self._sync_orca_device(target_id, include_version=True, include_status=True, seq_id=pushing.get("sequence_id", "0"))
+            return 0
+        print_cmd = data.get("print")
+        if isinstance(print_cmd, dict):
+            cmd = str(print_cmd.get("command") or "").strip().lower()
+            if cmd in ("pause", "resume", "stop"):
+                token = load_state().get("token", "")
+                try:
+                    pid = int(target_id or 0)
+                except (TypeError, ValueError):
+                    pid = 0
+                if token and pid:
+                    try:
+                        CloudApi(token).control(pid, cmd)
+                    except CloudError:
+                        return -1
+        return 0
+
+    def send_message(self, dev_id="", json_str="", *args):
+        return self._handle_orca_command(dev_id, json_str)
+
+    def send_message_to_printer(self, dev_id="", json_str="", *args):
+        return self._handle_orca_command(dev_id, json_str)
 
 
 @orca.plugin
