@@ -7,7 +7,7 @@
 # name = "AnySharik"
 # description = "Anycubic Cloud printer control, printing and telemetry"
 # author = "AnySharik"
-# version = "0.3.30"
+# version = "0.3.31"
 # ///
 from __future__ import annotations
 
@@ -413,6 +413,11 @@ def _normalize_status(payload):
     fan_model = _to_number(_pick_value(sources, "fan_speed_pct", "model_fan_speed", "fan_model"))
     fan_aux = _to_number(_pick_value(sources, "aux_fan_speed_pct", "aux_fan_speed", "fan_aux"))
     fan_exhaust = _to_number(_pick_value(sources, "box_fan_level", "exhaust_fan_speed_pct", "fan_exhaust"))
+    curr_layer = _to_number(_pick_value(sources, "curr_layer", "current_layer"))
+    total_layers = _to_number(_pick_value(sources, "total_layers", "total_layer"))
+    remain_time = _to_number(_pick_value(sources, "remain_time", "remaining_time"))
+    speed_mode = _to_number(_pick_value(sources, "print_speed_mode", "speed_mode"))
+    light_raw = _pick_value(sources, "light_status", "led_status", "camera_light")
     slots, drying, ext_spool = _extract_ace_status((inner, payload))
 
     result = {
@@ -430,6 +435,16 @@ def _normalize_status(payload):
         result["fan_aux"] = max(0, min(100, int(round(fan_aux))))
     if fan_exhaust is not None:
         result["fan_exhaust"] = max(0, min(100, int(round(fan_exhaust))))
+    if curr_layer is not None:
+        result["curr_layer"] = max(0, int(round(curr_layer)))
+    if total_layers is not None:
+        result["total_layers"] = max(0, int(round(total_layers)))
+    if remain_time is not None:
+        result["remain_min"] = max(0, int(round(remain_time)))
+    if speed_mode is not None:
+        result["speed_mode"] = int(round(speed_mode))
+    if light_raw is not None:
+        result["light_on"] = bool(int(light_raw)) if str(light_raw).isdigit() else bool(light_raw)
     if slots is not None:
         result["slots"] = slots
     if drying is not None:
@@ -1834,6 +1849,7 @@ button.danger.armed {
             <span class="badge" id="job-badge"><span class="dot" id="job-badge-dot"></span><span id="job-badge-text">Idle</span></span>
             <div class="job-state" id="job-state">Idle</div>
             <div class="job-file" id="job-file">No active print</div>
+            <div class="metric-sub" id="job-details" style="display:none"></div>
             <div class="metric-sub" id="last-update">Waiting for status</div>
           </div>
         </div>
@@ -1881,16 +1897,15 @@ button.danger.armed {
             </div>
             <div class="temp-bar"><span id="bar-bed"></span></div>
           </div>
-          <div class="control-tile" onclick="openControlModal()">
+          <div class="control-tile" style="cursor:default">
             <div class="metric-label">
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 14.76V3.5a2.5 2.5 0 0 0-5 0v11.26a4.5 4.5 0 1 0 5 0z"/></svg>
-              Chamber
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18h6"/><path d="M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7V17h8v-2.3A7 7 0 0 0 12 2z"/></svg>
+              Light
             </div>
-            <div class="metric-val-row inline-val" id="ctrl-val-chamber" onclick="editInlineControl(event, 'chamber')" title="Click number to edit target">
-              <div class="metric-val" id="temp-chamber">-- &deg;C</div>
-              <div class="metric-sub" id="temp-chamber-target">/ --</div>
+            <div style="display:flex;align-items:center;justify-content:space-between;margin-top:6px">
+              <span class="metric-val" id="light-state" style="font-size:15px">Off</span>
+              <button class="switch" id="light-switch" onclick="toggleLight()" title="Toggle printer light"><span class="knob"></span></button>
             </div>
-            <div class="temp-bar"><span id="bar-chamber"></span></div>
           </div>
           <div class="control-tile" onclick="openControlModal()">
             <div class="metric-label">Model Fan</div>
@@ -1903,6 +1918,14 @@ button.danger.armed {
           <div class="control-tile" onclick="openControlModal()">
             <div class="metric-label">Exhaust</div>
             <div class="metric-val inline-val" id="fan-exhaust" onclick="editInlineControl(event, 'fan_exhaust')" title="Click number to edit">--</div>
+          </div>
+        </div>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:10px;padding-top:10px;border-top:1px solid var(--border)">
+          <span class="metric-sub">Speed mode</span>
+          <div style="display:flex;gap:6px" id="speed-mode-group">
+            <button type="button" class="step-btn" data-speed="1" onclick="setSpeedMode(1)">Quiet</button>
+            <button type="button" class="step-btn active" data-speed="2" onclick="setSpeedMode(2)">Standard</button>
+            <button type="button" class="step-btn" data-speed="3" onclick="setSpeedMode(3)">Sport</button>
           </div>
         </div>
       </section>
@@ -2107,8 +2130,8 @@ button.danger.armed {
         <div style="font-weight:700" id="mat-preview-type">PETG</div>
         <div class="metric-sub" id="mat-preview-hex">#28302A</div>
         <div style="display:flex;gap:8px;justify-content:center;margin-top:12px">
-          <button onclick="unsupportedAction('Feed filament')">Feed</button>
-          <button onclick="unsupportedAction('Retract filament')">Retract</button>
+          <button onclick="feedFilament('feed')">Feed</button>
+          <button onclick="feedFilament('retract')">Retract</button>
         </div>
       </div>
       <div>
@@ -2470,15 +2493,59 @@ function updateMaterialDraft() {
 
 function saveMaterialSlot() {
   const type = app.draftType || "Empty";
-  const next = { type, color: type === "Empty" ? "" : app.draftColor };
-  if (app.editSlot === -1) {
+  const color = type === "Empty" ? "" : app.draftColor;
+  const next = { type, color };
+  const idx = app.editSlot;
+  if (idx === -1) {
     app.externalSpool = next;
-  } else {
-    app.slots[app.editSlot] = next;
+    closeMaterialModal();
+    renderMaterials();
+    showBanner("Updated external spool preview (" + type + ").", "ok");
+    return;
   }
+  app.slots[idx] = next;
   closeMaterialModal();
   renderMaterials();
-  showBanner("Updated " + (app.editSlot === -1 ? "external spool" : "slot " + (app.editSlot + 1)) + " preview (" + type + ").", "ok");
+  orca.postMessage({
+    action: "set_ace_slot",
+    slot_index: idx,
+    material_type: type === "Empty" ? "" : type,
+    color: color || "#FFFFFF",
+  });
+}
+
+function feedFilament(act) {
+  const chosen = app.printers.find(p => Number(p.id) === Number(app.selected));
+  if (!chosen || !chosen.online) return;
+  if (act === "feed" && (app.editSlot == null || app.editSlot < 0)) {
+    showBanner("Select an ACE Pro slot (1-4) to feed filament.", "error");
+    return;
+  }
+  orca.postMessage({
+    action: "feed_filament",
+    feed_action: act,
+    slot_index: app.editSlot >= 0 ? app.editSlot : 0,
+  });
+}
+
+function toggleLight() {
+  const chosen = app.printers.find(p => Number(p.id) === Number(app.selected));
+  if (!chosen || !chosen.online) return;
+  const nextOn = !app.lightOn;
+  app.lightOn = nextOn;
+  q("light-switch").classList.toggle("on", nextOn);
+  setText("light-state", nextOn ? "On" : "Off");
+  orca.postMessage({ action: "set_light", on: nextOn });
+}
+
+function setSpeedMode(mode) {
+  const chosen = app.printers.find(p => Number(p.id) === Number(app.selected));
+  if (!chosen || !chosen.online) return;
+  app.speedMode = mode;
+  document.querySelectorAll("#speed-mode-group .step-btn").forEach(btn => {
+    btn.classList.toggle("active", Number(btn.getAttribute("data-speed")) === Number(mode));
+  });
+  orca.postMessage({ action: "set_print_settings", settings: { print_speed_mode: mode } });
 }
 
 function toggleDrying() {
@@ -2798,6 +2865,36 @@ function renderStatus(s, isMqtt) {
   q("job-badge-dot").className = "dot " + (tone === "ok" ? "online" : tone === "danger" ? "offline" : tone);
   q("job-badge-text").textContent = isOnline ? rawState : "Disconnected";
   q("job-file").textContent = isOnline ? (s.file || "No active print") : "Printer is offline";
+  const detailParts = [];
+  if (isOnline && s.total_layers > 0) {
+    detailParts.push("Layer " + (s.curr_layer != null ? s.curr_layer : 0) + "/" + s.total_layers);
+  }
+  if (isOnline && s.remain_min > 0) {
+    const h = Math.floor(s.remain_min / 60);
+    const m = s.remain_min % 60;
+    detailParts.push("Left " + (h ? h + "h " : "") + m + "m");
+    const eta = new Date(Date.now() + s.remain_min * 60000);
+    detailParts.push("ETA " + eta.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }));
+  }
+  const detailsEl = q("job-details");
+  if (detailsEl) {
+    detailsEl.textContent = detailParts.join(" • ");
+    detailsEl.style.display = detailParts.length ? "block" : "none";
+  }
+  if (s.light_on != null) {
+    app.lightOn = !!s.light_on;
+  }
+  if (q("light-switch")) {
+    q("light-switch").disabled = !isOnline;
+    q("light-switch").classList.toggle("on", !!app.lightOn);
+    setText("light-state", isOnline ? (app.lightOn ? "On" : "Off") : "--");
+  }
+  if (s.speed_mode != null) {
+    app.speedMode = Number(s.speed_mode);
+    document.querySelectorAll("#speed-mode-group .step-btn").forEach(btn => {
+      btn.classList.toggle("active", Number(btn.getAttribute("data-speed")) === app.speedMode);
+    });
+  }
   if (!app.editingInline) {
     setText("temp-nozzle", isOnline && s.nozzle != null ? s.nozzle + "°C" : "--°C");
     setText("temp-nozzle-target", "/" + (isOnline && s.nozzle_target != null ? s.nozzle_target + "°C" : "--"));
@@ -2805,9 +2902,6 @@ function renderStatus(s, isMqtt) {
     setText("temp-bed", isOnline && s.bed != null ? s.bed + "°C" : "--°C");
     setText("temp-bed-target", "/" + (isOnline && s.bed_target != null ? s.bed_target + "°C" : "--"));
     q("bar-bed").style.width = isOnline ? tempRatio(s.bed, s.bed_target) + "%" : "0%";
-    setText("temp-chamber", isOnline && s.chamber != null ? s.chamber + "°C" : "--°C");
-    setText("temp-chamber-target", "/" + (isOnline && s.chamber_target != null ? s.chamber_target + "°C" : "--"));
-    q("bar-chamber").style.width = isOnline ? tempRatio(s.chamber, s.chamber_target) + "%" : "0%";
     setText("fan-model", isOnline ? (app.targets.fan_model || 0) + "%" : "--");
     setText("fan-aux", isOnline ? (app.targets.fan_aux || 0) + "%" : "--");
     setText("fan-exhaust", isOnline ? (app.targets.fan_exhaust || 0) + "%" : "--");
@@ -2924,6 +3018,21 @@ class CloudPage(orca.pages.PagesPluginCapabilityBase):
             )
         elif action == "set_print_settings":
             _agent.set_print_settings(data.get("settings") or {}, page=self)
+        elif action == "set_light":
+            _agent.set_light(bool(data.get("on")), page=self)
+        elif action == "set_ace_slot":
+            _agent.set_ace_slot(
+                int(data.get("slot_index") or 0),
+                str(data.get("material_type") or ""),
+                str(data.get("color") or "#FFFFFF"),
+                page=self,
+            )
+        elif action == "feed_filament":
+            _agent.feed_filament(
+                str(data.get("feed_action") or ""),
+                int(data.get("slot_index") or 0),
+                page=self,
+            )
 
 
 def _color_to_orca_rgba(hex_color: str, empty: bool = False) -> str:
@@ -3150,7 +3259,7 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
         return "AnySharik printer agent"
 
     def get_agent_info(self):
-        return orca.printer_agent.AgentInfo(AGENT_ID, "AnySharik", "0.3.30", "Anycubic Cloud")
+        return orca.printer_agent.AgentInfo(AGENT_ID, "AnySharik", "0.3.31", "Anycubic Cloud")
 
     def _cb(self, name, fn):
         self.callbacks[name] = fn
@@ -3448,6 +3557,56 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
             if page:
                 page.post_message({"message": "Print temperature/fan settings updated.", "error": False})
                 self.poll_status_for_page(page)
+        except CloudError as exc:
+            if page:
+                page.post_message({"message": str(exc), "error": True})
+
+    def set_light(self, on: bool, page=None):
+        state = load_state()
+        token = state.get("token", "")
+        pid = int(state.get("printer_id") or self.selected or 0)
+        if not token or not pid:
+            if page:
+                page.post_message({"message": "Connect an account and select a printer first.", "error": True})
+            return
+        try:
+            CloudApi(token).set_light(pid, on)
+            if page:
+                page.post_message({"message": "Printer light turned " + ("on." if on else "off."), "error": False})
+        except CloudError as exc:
+            if page:
+                page.post_message({"message": str(exc), "error": True})
+
+    def set_ace_slot(self, slot_index: int, material_type: str, color_hex: str, page=None):
+        state = load_state()
+        token = state.get("token", "")
+        pid = int(state.get("printer_id") or self.selected or 0)
+        if not token or not pid:
+            if page:
+                page.post_message({"message": "Connect an account and select a printer first.", "error": True})
+            return
+        try:
+            CloudApi(token).set_ace_slot(pid, slot_index, material_type, _hex_to_rgb(color_hex))
+            if page:
+                page.post_message({"message": f"ACE Pro slot {slot_index + 1} updated ({material_type or 'Empty'}).", "error": False})
+                self.poll_status_for_page(page)
+        except CloudError as exc:
+            if page:
+                page.post_message({"message": str(exc), "error": True})
+
+    def feed_filament(self, action: str, slot_index: int = 0, page=None):
+        state = load_state()
+        token = state.get("token", "")
+        pid = int(state.get("printer_id") or self.selected or 0)
+        if not token or not pid:
+            if page:
+                page.post_message({"message": "Connect an account and select a printer first.", "error": True})
+            return
+        try:
+            CloudApi(token).feed_filament(pid, action, slot_index)
+            if page:
+                msg = f"Feeding filament from slot {slot_index + 1}." if action == "feed" else "Retracting filament."
+                page.post_message({"message": msg, "error": False})
         except CloudError as exc:
             if page:
                 page.post_message({"message": str(exc), "error": True})

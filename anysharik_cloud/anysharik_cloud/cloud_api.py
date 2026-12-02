@@ -184,3 +184,54 @@ class CloudApi:
         if not pid:
             raise CloudError("Cloud API allows changing temperatures and fans only during an active print")
         return self.order(6, printer_id, pid, data={"settings": clean})
+
+    def set_light(self, printer_id, on: bool, light_type: int = 1):
+        pid = self.project_id(printer_id)
+        payload = {
+            "type": int(light_type),
+            "status": 1 if on else 0,
+            "brightness": 100 if on else 0,
+        }
+        return self.order(1233, printer_id, pid, data=payload)
+
+    def set_ace_slot(self, printer_id, slot_index: int, material_type: str, color_rgb: list[int], box_id: int = 0):
+        idx = int(slot_index)
+        if idx < 0 or idx > 3:
+            raise CloudError("Invalid ACE Pro slot index")
+        rgb = [max(0, min(255, int(c))) for c in (color_rgb or [255, 255, 255])[:3]]
+        while len(rgb) < 3:
+            rgb.append(255)
+        payload = {
+            "multi_color_box": [{
+                "id": int(box_id),
+                "slots": [{
+                    "index": idx,
+                    "type": str(material_type or "PLA"),
+                    "color": rgb,
+                }],
+            }],
+        }
+        return self.order(1211, printer_id, 0, data=payload)
+
+    def feed_filament(self, printer_id, action: str, slot_index: int = 0, box_id: int = 0):
+        act = str(action or "").strip().lower()
+        if act == "feed":
+            feed_type = 1
+            idx = int(slot_index)
+            if idx < 0 or idx > 3:
+                raise CloudError("Select an ACE Pro slot (1-4) to feed")
+        elif act == "retract":
+            feed_type = 2
+            idx = -1
+        else:
+            raise CloudError("Unsupported filament action")
+        payload = {
+            "multi_color_box": [{
+                "id": int(box_id),
+                "feed_status": {
+                    "slot_index": idx,
+                    "type": feed_type,
+                },
+            }],
+        }
+        return self.order(1208, printer_id, 0, data=payload)
