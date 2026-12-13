@@ -190,10 +190,12 @@ button.danger.armed {
   border-color: var(--border);
 }
 .printer-item.selected {
-  background: color-mix(in srgb, var(--accent) 12%, var(--surface-2));
+  box-shadow: inset 4px 0 var(--accent);
+  background: linear-gradient(110deg, var(--accent-soft), transparent), var(--surface-2);
   border-color: var(--accent);
 }
 .printer-item.selected.is-offline {
+  box-shadow: inset 4px 0 var(--danger);
   background: color-mix(in srgb, var(--danger) 10%, var(--surface-2));
   border-color: color-mix(in srgb, var(--danger) 55%, var(--border));
 }
@@ -216,7 +218,8 @@ button.danger.armed {
   flex: none;
 }
 .printer-item.selected .printer-icon {
-  color: var(--accent);
+  color: var(--accent-fg);
+  background: var(--accent);
   border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
 }
 .printer-meta {
@@ -296,12 +299,15 @@ button.danger.armed {
   padding: 9px 10px;
   text-align: left;
 }
+.account-btn .pill {min-width:0; color:var(--fg); gap:9px}
+.account-btn svg, .account-btn .dot {flex:none}
+.account-btn {border-radius:11px; background:var(--surface-2)}
 .account-email {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 12px;
+  font-size: clamp(12px,.62vw,15px);
 }
 
 .main {
@@ -920,7 +926,7 @@ button.danger.armed {
   padding: 9px 10px;
   display: flex;
   flex-direction: column;
-  justify-content: space-between;
+  justify-content: flex-start;
   gap: 6px;
   min-width: 0;
   overflow: hidden;
@@ -1051,12 +1057,23 @@ button.danger.armed {
   width: 44px;
   height: 58px;
   border-radius: 8px;
+  position: relative;
   background:
-    linear-gradient(90deg, rgba(130,136,146,.85) 0 18%, transparent 18% 82%, rgba(130,136,146,.85) 82% 100%),
-    linear-gradient(180deg, rgba(255,255,255,.16), rgba(0,0,0,.22)),
-    var(--spool-color, #2f3532);
-  border: 1px solid rgba(255,255,255,0.12);
+    linear-gradient(180deg,#0006,#fff4 18%,transparent 40%,#0004 85%,#0008),
+    repeating-linear-gradient(90deg,#fff3 0 1px,#0002 1px 2px,transparent 2px 3px),
+    var(--spool-color,#2f3532);
+  border-block: 4px solid var(--surface-2);
 }
+.spool-drum:not(.empty)::before, .spool-drum:not(.empty)::after {
+  content:"";
+  position:absolute;
+  inset:-4px auto -4px 0;
+  width:15%;
+  border-radius:38% / 10%;
+  background:linear-gradient(180deg,#535e6b,#b9c4cf 18%,#727f8d 46%,#414c59 90%,#29313c);
+  box-shadow:inset 1px 0 #fff5,0 0 5px #0006;
+}
+.spool-drum:not(.empty)::after {left:auto;right:0}
 .spool-drum.empty {
   background:
     linear-gradient(90deg, rgba(120,126,136,.6) 0 18%, transparent 18% 82%, rgba(120,126,136,.6) 82% 100%),
@@ -1379,12 +1396,19 @@ button.danger.armed {
   position: absolute;
   inset: 0;
   margin: auto;
-  width: 46px;
-  height: 46px;
+  width: clamp(50px,3.4vw,86px);
+  height: clamp(50px,3.4vw,86px);
+  transform: translateY(-28%);
   background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23748ba9' stroke-width='1.4' stroke-linejoin='round'%3E%3Crect x='2' y='6' width='13' height='12' rx='3'/%3E%3Cpath d='M15 10l7-4v12l-7-4'/%3E%3C/svg%3E") center/contain no-repeat;
 }
 #camera-video {position:absolute;inset:0;display:block;width:100%;height:100%;object-fit:contain;background:#050607}
 #camera-video[hidden] {display:none}
+.camera-hint {
+  position:absolute; top:calc(50% + clamp(16px,1vw,26px)); left:50%;
+  transform:translateX(-50%); color:#b9c9d7; white-space:nowrap;
+  font-size:clamp(12px,.68vw,17px);
+}
+#camera-video:not([hidden]) + .camera-hint, .camera-stage.connecting .camera-hint {display:none}
 #camera-button.cam-overlay {position:absolute;left:16px;bottom:16px;z-index:2;width:42px;height:42px;padding:0;border-radius:50%;background:var(--accent);color:var(--accent-fg);font-size:0;box-shadow:0 2px 12px #0008}
 #camera-button.cam-overlay.stop {background:#ff4747}
 #camera-button.cam-overlay::after {content:"▶";font-size:14px}
@@ -1420,7 +1444,14 @@ button.danger.armed {
 .external-label {align-self:start; color:var(--muted); font-size:clamp(12px,.7vw,17px)}
 #speed-mode-group {display:flex;gap:4px;background:var(--surface-2);border-radius:999px;padding:3px}
 #card-axis .axis-stage {justify-content:center;gap:clamp(24px,3vw,72px)}
-.dpad-btn, .z-rail button {border-radius:10px;color:var(--fg)}
+.dpad-btn, .z-rail button {
+  border-radius:9px;
+  color:var(--fg);
+  background:var(--surface);
+  box-shadow:inset 0 1px #ffffff12,0 1px 3px #0002;
+}
+.dpad-btn {border-radius:50%}
+.dpad-btn:active:not(:disabled), .z-rail button:active:not(:disabled) {background:var(--accent);color:var(--accent-fg)}
 .dpad-home {background:var(--accent);color:var(--accent-fg)}
 #card-axis .axis-hint {line-height:1.4}
 .card-title,.control-tile .metric-label {white-space:normal}
@@ -1488,7 +1519,9 @@ button.danger.armed {
   .card:not(.external) .spool-drum {zoom:1.4}
   .control-tile .metric-label svg, .switch, .camera-stage button {zoom:1.25}
   .control-grid {gap:12px}
-  .control-tile {padding:14px;justify-content:center;gap:8px}
+  .control-tile {padding:14px;gap:8px}
+  .control-tile .metric-label {min-height:1.5em}
+  .control-tile .metric-label + div {min-height:clamp(28px,1.85vw,46px);align-items:center}
   .card #light-state {font-size:clamp(18px,1vw,22px)}
   .card #camera-state, .chart-range, .card .metric-sub {font-size:clamp(14px,.68vw,17px)}
   .step-btn {padding:7px 14px}
@@ -1502,10 +1535,46 @@ button.danger.armed {
   .switch {zoom:1.5}
   .control-tile {padding:18px;gap:10px}
   .card-info .device-card-body {zoom:1.3}
+  #device-slide-icon {width:105px;height:118px}
 }
 </style>
 </head>
 <body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <linearGradient id="case" x2=".7" y2="1">
+      <stop stop-color="#e5ebee"/><stop offset="1" stop-color="#84919e"/>
+    </linearGradient>
+    <linearGradient id="glass" x2=".3" y2="1">
+      <stop stop-color="#465669"/><stop offset="1" stop-color="#10161e"/>
+    </linearGradient>
+    <symbol id="printer-art" viewBox="0 0 96 108">
+      <ellipse cx="48" cy="99" rx="44" ry="6" fill="#0003"/>
+      <path fill="#141c24" d="M12 90h11v10H12zm52 0h11v10H64z"/>
+      <path fill="#667380" d="M9 13 24 5h61l6 6v75l-12 9H9z"/>
+      <path fill="#c5ced6" d="M9 13 24 5h61l-9 8z"/>
+      <path fill="#303c48" d="m24 11 7-4h44l-5 4z"/>
+      <rect x="6" y="12" width="74" height="84" rx="6" fill="url(#case)"/>
+      <rect x="11" y="23" width="64" height="63" rx="4" fill="url(#glass)" stroke="#1c2632" stroke-width="2"/>
+      <path stroke="#84929d" stroke-width="2" d="M18 29v48m50-48v48M16 38h54"/>
+      <path stroke="#cbffff" stroke-width="2" d="M19 27h47"/>
+      <path fill="#131920" d="M16 40h54v4H16zM15 74h56v5H15z"/>
+      <path fill="#99abb9" d="m15 74 8-7h40l8 7z"/>
+      <rect x="32" y="33" width="22" height="20" rx="3" fill="url(#case)"/>
+      <circle cx="43" cy="43" r="7" fill="#172431"/><circle cx="43" cy="43" r="3" fill="#566b78"/>
+      <path fill="#ffaf55" d="M39 53h8l-3 5h-2z"/>
+      <path fill="#ffffff14" d="M13 25h35L13 73z"/>
+      <rect x="55" y="10" width="20" height="13" rx="2" fill="#101c2b"/>
+      <path stroke="#69e1d1" stroke-width="2" d="M59 14h12m-12 4h7"/>
+      <path stroke="#455361" stroke-width="2" d="M15 90h16m53-43v24m3-26v24"/>
+    </symbol>
+    <symbol id="fan-art" viewBox="0 0 24 24" fill="currentColor">
+      <path id="blade" d="M10 9C3 1 15 0 16 4c1 3-2 5-3 5z"/>
+      <use href="#blade" transform="rotate(90 12 12)"/><use href="#blade" transform="rotate(180 12 12)"/>
+      <use href="#blade" transform="rotate(270 12 12)"/><circle cx="12" cy="12" r="2"/>
+    </symbol>
+  </defs>
+</svg>
 <div class="layout">
   <aside class="sidebar">
     <div class="wb-tabs">
@@ -1522,7 +1591,9 @@ button.danger.armed {
     <div class="sidebar-foot">
       <button class="account-btn" onclick="openAccountModal()">
         <span class="pill"><span class="dot offline" id="auth-dot"></span><span class="account-email" id="auth-label">Not connected</span></span>
-        <span style="color:var(--muted)">&#9881;</span>
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
+          <circle cx="12" cy="12" r="10"/><circle cx="12" cy="9" r="3"/><path d="M5 19a7.5 7.5 0 0 1 14 0"/>
+        </svg>
       </button>
     </div>
   </aside>
@@ -1611,15 +1682,15 @@ button.danger.armed {
             </div>
           </div>
           <div class="control-tile" onclick="openControlModal()">
-            <div class="metric-label">Model Fan</div>
+            <div class="metric-label"><svg width="14" height="14" aria-hidden="true"><use href="#fan-art"/></svg>Model Fan</div>
             <div class="metric-val inline-val" id="fan-model" onclick="editInlineControl(event, 'fan_model')" title="Click number to edit">--</div>
           </div>
           <div class="control-tile" onclick="openControlModal()">
-            <div class="metric-label">Aux Fan</div>
+            <div class="metric-label"><svg width="14" height="14" aria-hidden="true"><use href="#fan-art"/></svg>Aux Fan</div>
             <div class="metric-val inline-val" id="fan-aux" onclick="editInlineControl(event, 'fan_aux')" title="Click number to edit">--</div>
           </div>
           <div class="control-tile" onclick="openControlModal()">
-            <div class="metric-label">Exhaust</div>
+            <div class="metric-label"><svg width="14" height="14" aria-hidden="true"><use href="#fan-art"/></svg>Exhaust</div>
             <div class="metric-val inline-val" id="fan-exhaust" onclick="editInlineControl(event, 'fan_exhaust')" title="Click number to edit">--</div>
           </div>
         </div>
@@ -1648,15 +1719,7 @@ button.danger.armed {
         </div>
         <div class="device-card-body">
           <div class="device-preview" id="device-slide-icon">
-            <svg width="64" height="72" viewBox="0 0 52 58" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round">
-              <rect x="6" y="4" width="40" height="48" rx="4"/>
-              <rect x="12" y="12" width="28" height="28" rx="2" stroke-opacity=".55"/>
-              <path d="M16 17h20M26 17v9"/>
-              <path d="M23 26h6l-1.5 4h-3z"/>
-              <line x1="15" y1="36" x2="37" y2="36" stroke-width="2.2"/>
-              <rect x="10" y="52" width="6" height="3" rx="1"/>
-              <rect x="36" y="52" width="6" height="3" rx="1"/>
-            </svg>
+            <svg width="100%" height="100%" aria-hidden="true"><use href="#printer-art"/></svg>
           </div>
           <div class="device-details" id="device-slide-0">
             <div class="device-title-row">
@@ -1692,6 +1755,7 @@ button.danger.armed {
         <div class="card-head"><span class="card-title">Camera</span><span id="camera-state">Camera stopped</span></div>
         <div class="camera-stage">
           <video id="camera-video" playsinline autoplay muted hidden></video>
+          <span class="camera-hint">Press ▶ to start</span>
           <button id="camera-button" class="cam-overlay" onclick="toggleCamera()" title="Start camera">Start camera</button>
           <button class="camera-fullscreen" onclick="toggleCameraFullscreen()" title="Fullscreen" aria-label="Fullscreen">⛶</button>
         </div>
@@ -1768,11 +1832,7 @@ button.danger.armed {
     <div class="details-grid">
       <div>
         <div class="device-preview" style="margin:0 auto 14px;width:110px;height:124px">
-          <svg width="88" height="98" viewBox="0 0 52 58" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round">
-            <rect x="6" y="4" width="40" height="48" rx="4"/><rect x="12" y="12" width="28" height="28" rx="2" stroke-opacity=".55"/>
-            <path d="M16 17h20M26 17v9"/><path d="M23 26h6l-1.5 4h-3z"/><line x1="15" y1="36" x2="37" y2="36" stroke-width="2.2"/>
-            <rect x="10" y="52" width="6" height="3" rx="1"/><rect x="36" y="52" width="6" height="3" rx="1"/>
-          </svg>
+          <svg width="100%" height="100%" aria-hidden="true"><use href="#printer-art"/></svg>
         </div>
         <div class="details-stats">
           <div class="stat-row"><span class="k">Print time</span><span class="v" id="det-time">-</span></div>
@@ -1800,7 +1860,7 @@ button.danger.armed {
     </div>
     <div class="fw-card">
       <div class="device-preview" style="width:64px;height:72px">
-        <svg width="52" height="58" viewBox="0 0 52 58" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><rect x="6" y="4" width="40" height="48" rx="4"/><rect x="12" y="12" width="28" height="28" rx="2" stroke-opacity=".55"/></svg>
+        <svg width="100%" height="100%" aria-hidden="true"><use href="#printer-art"/></svg>
       </div>
       <div>
         <div class="device-name" id="fw-printer-name">-</div>
@@ -1886,11 +1946,7 @@ button.danger.armed {
     </div>
     <div class="ctrl-modal-grid">
       <div class="device-preview" style="margin:0 auto;width:130px;height:146px">
-        <svg width="104" height="116" viewBox="0 0 52 58" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round">
-          <rect x="6" y="4" width="40" height="48" rx="4"/><rect x="12" y="12" width="28" height="28" rx="2" stroke-opacity=".55"/>
-          <path d="M16 17h20M26 17v9"/><path d="M23 26h6l-1.5 4h-3z"/><line x1="15" y1="36" x2="37" y2="36" stroke-width="2.2"/>
-          <rect x="10" y="52" width="6" height="3" rx="1"/><rect x="36" y="52" width="6" height="3" rx="1"/>
-        </svg>
+        <svg width="100%" height="100%" aria-hidden="true"><use href="#printer-art"/></svg>
       </div>
       <div class="ctrl-rows">
         <div class="ctrl-row"><span class="metric-label">Nozzle</span><div class="ctrl-input-wrap"><input id="cm-nozzle" type="number" min="0" max="320" value="0"><span class="ctrl-hint" id="cm-nozzle-hint">Max 320&deg;C</span><span class="ctrl-unit">&deg;C</span></div></div>
@@ -1959,6 +2015,7 @@ const ru = {
   "Model Fan":"Обдув","Aux Fan":"Доп. обдув","Exhaust":"Вытяжка","Speed mode":"Скорость","Quiet":"Тихо","Standard":"Обычно","Sport":"Спорт",
   "About Device":"Об устройстве","Firmware info":"О прошивке","Details":"Подробности","Account settings":"Настройки аккаунта",
   "Disconnect":"Выйти","Model":"Модель","Firmware":"Прошивка","Temp":"Темп.","Telemetry":"Телеметрия","Camera":"Камера",
+  "Press ▶ to start":"Нажмите ▶ для запуска",
   "Camera stopped":"Камера выключена","Start camera":"Включить камеру","Stop camera":"Выключить камеру",
   "Fullscreen":"На весь экран","Live":"В эфире",
   "Materials":"Материалы","Spool":"Катушка","Drying":"Сушка","Drying temp":"Температура сушки","Remaining":"Осталось",
@@ -2844,18 +2901,40 @@ function plotTemperatures() {
     label.textContent=t(key==="bed"?"Hotbed":"Nozzle")+"  "+(last==null?"—":last+"°C");
     ctx.fillStyle=ctx.strokeStyle=getComputedStyle(label).color;
     ctx.lineWidth=2;
-    let prev=null;
-    ctx.beginPath();
+    const color=getComputedStyle(label).getPropertyValue("--"+key).trim();
+    const gradient=ctx.createLinearGradient(0,y(max),0,y(0));
+    gradient.addColorStop(0,color+"2b");
+    gradient.addColorStop(.8,color+"17");
+    gradient.addColorStop(1,color+"00");
+    // Close each continuous segment separately so gaps stay empty.
+    let prev=null, startX;
+    function finishSegment(){
+      if(!prev)return;
+      ctx.stroke();
+      ctx.lineTo(prev.x,y(0));
+      ctx.lineTo(startX,y(0));
+      ctx.save();
+      ctx.fillStyle=gradient;
+      ctx.fill();
+      ctx.restore();
+      prev=null;
+    }
     for(const sample of samples) {
-      if(sample[key]==null) {prev=null;continue;}
+      if(sample[key]==null) {finishSegment();continue;}
       const x=left+(sample.at-from)/600000*(w-left-6);
       const top=y(sample[key]);
-      if(!prev || sample.at-prev.at>20000) ctx.moveTo(x,top);
+      if(!prev || sample.at-prev.at>20000) {
+        finishSegment();
+        ctx.beginPath();
+        startX=x;
+        ctx.moveTo(x,top);
+      }
       else ctx.lineTo(x,top);
       prev={x,top,at:sample.at};
     }
-    ctx.stroke();
-    if(prev){ctx.beginPath();ctx.arc(prev.x,prev.top,4,0,Math.PI*2);ctx.fill();}
+    const lastPoint=prev;
+    finishSegment();
+    if(lastPoint){ctx.beginPath();ctx.arc(lastPoint.x,lastPoint.top,4,0,Math.PI*2);ctx.fill();}
   }
 }
 new ResizeObserver(plotTemperatures).observe(q("plot"));
@@ -2970,6 +3049,7 @@ q("camera-video").addEventListener("playing", () => {
 });
 function toggleCamera(){
   if(cameraPc){stopCamera();return}
+  q("camera-video").parentElement.classList.add("connecting");
   q("camera-state").textContent=t("Connecting");
   orca.postMessage({action:"camera_open",device_id:app.selected});
 }
@@ -2992,7 +3072,7 @@ async function finishCamera(answer){
   catch(e){stopCamera();q("camera-state").textContent=String(e)}
   finally{cameraCredentials=null}
 }
-function stopCamera(){if(cameraPc&&cameraSid)orca.postMessage({action:"camera_close",device_id:app.selected,session_id:cameraSid});if(cameraPc){cameraPc.close();cameraPc=null}cameraCredentials=null;q("camera-video").srcObject=null;q("camera-video").hidden=true;q("camera-button").classList.remove("stop");q("camera-button").textContent=q("camera-button").title=t("Start camera");q("camera-state").textContent=t("Camera stopped")}
+function stopCamera(){q("camera-video").parentElement.classList.remove("connecting");if(cameraPc&&cameraSid)orca.postMessage({action:"camera_close",device_id:app.selected,session_id:cameraSid});if(cameraPc){cameraPc.close();cameraPc=null}cameraCredentials=null;q("camera-video").srcObject=null;q("camera-video").hidden=true;q("camera-button").classList.remove("stop");q("camera-button").textContent=q("camera-button").title=t("Start camera");q("camera-state").textContent=t("Camera stopped")}
 function toggleCameraFullscreen(){const stage=q("camera-video").parentElement;if(document.fullscreenElement)document.exitFullscreen();else stage.requestFullscreen?.()}
 window.addEventListener("beforeunload",stopCamera);
 
