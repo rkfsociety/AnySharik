@@ -6,19 +6,19 @@ PAGE = r"""<!doctype html>
 <style>
 :root {
   color-scheme: dark;
-  --bg: var(--orca-bg, #141517);
-  --fg: var(--orca-fg, #e9edf2);
-  --muted: var(--orca-muted, #8e96a3);
-  --accent: var(--orca-accent, #1677ff);
+  --bg: var(--orca-bg, #0c111b);
+  --fg: var(--orca-fg, #eff5ff);
+  --muted: var(--orca-muted, #a6b4ca);
+  --accent: var(--orca-accent, #387df6);
   --accent-fg: var(--orca-accent-fg, #ffffff);
   --border: var(--orca-border, rgba(255, 255, 255, 0.08));
   --font: var(--orca-font, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif);
-  --surface: color-mix(in srgb, var(--bg) 93%, #ffffff);
-  --surface-2: color-mix(in srgb, var(--bg) 86%, #ffffff);
+  --surface: color-mix(in srgb, var(--bg) 94%, #aecaff);
+  --surface-2: color-mix(in srgb, var(--bg) 88%, #aecaff);
   --accent-soft: color-mix(in srgb, var(--accent) 14%, transparent);
-  --ok: #26b864;
+  --ok: #40d59a;
   --warn: #e0912c;
-  --danger: #e05252;
+  --danger: #ff747e;
   --danger-soft: color-mix(in srgb, #e05252 15%, transparent);
 }
 * {
@@ -47,6 +47,7 @@ html, body {
 }
 body {
   margin: 0;
+  font-variant-numeric: tabular-nums;
   background: var(--bg);
   color: var(--fg);
   font: 13px/1.45 var(--font);
@@ -66,6 +67,10 @@ button {
 button:hover:not(:disabled) {
   border-color: var(--accent);
   background: var(--accent-soft);
+}
+button:focus-visible, input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 button:disabled {
   opacity: .45;
@@ -98,7 +103,7 @@ button.danger.armed {
 
 .layout {
   display: grid;
-  grid-template-columns: 268px minmax(0, 1fr);
+  grid-template-columns: clamp(222px, 17vw, 300px) minmax(0, 1fr);
   min-height: 100vh;
 }
 .sidebar {
@@ -160,11 +165,13 @@ button.danger.armed {
   padding: 2px 6px 0;
 }
 .printer-list {
+  grid-template-columns: minmax(0, 1fr);
   display: grid;
   gap: 6px;
   overflow-y: auto;
 }
 .printer-item {
+  min-width: 0;
   width: 100%;
   text-align: left;
   padding: 10px 11px;
@@ -195,6 +202,7 @@ button.danger.armed {
   min-width: 0;
 }
 .printer-icon {
+  flex: none;
   width: 28px;
   height: 28px;
   border-radius: 7px;
@@ -295,11 +303,10 @@ button.danger.armed {
 }
 
 .main {
-  padding: 24px 28px;
+  min-width: 0;
   width: 100%;
   display: flex;
   flex-direction: column;
-  gap: 16px;
 }
 .topbar {
   display: flex;
@@ -387,8 +394,9 @@ button.danger.armed {
 .card {
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 12px;
-  padding: 18px 20px;
+  border-radius: 15px;
+  box-shadow: 0 4px 14px #0002, inset 0 1px #ffffff05;
+  padding: 16px;
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -406,7 +414,24 @@ button.danger.armed {
   font-weight: 700;
   letter-spacing: .01em;
 }
-.card-job, .card-temps, .card-info { grid-column: span 1; }
+.card-job {
+  background: linear-gradient(125deg, var(--accent-soft), transparent 65%), var(--surface);
+}
+#printer-title, #camera-state, .card-head .pill:not(#mqtt-pill) {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+#camera-state { color: var(--muted); font-size: 12px; }
+#connection { display: inline-flex; align-items: center; gap: 8px; }
+#connection::before {
+  content: "";
+  width: 16px;
+  height: 14px;
+  background: linear-gradient(var(--accent) 0 0) left bottom / 4px 35% no-repeat,
+              linear-gradient(var(--accent) 0 0) center bottom / 4px 65% no-repeat,
+              linear-gradient(var(--accent) 0 0) right bottom / 4px 100% no-repeat;
+}
 
 .job-body {
   display: flex;
@@ -456,12 +481,14 @@ button.danger.armed {
   font-size: clamp(13px, 0.95vw, 20px);
 }
 .job-meta {
+  grid-template-columns: minmax(0, 1fr);
   min-width: 0;
   flex: 1;
   display: grid;
   gap: 7px;
   justify-items: start;
 }
+#job-details { white-space: normal; }
 .job-state {
   font-size: 20px;
   font-weight: 700;
@@ -482,8 +509,9 @@ button.danger.armed {
 }
 .controls button {
   min-width: 0;
-  padding: 8px 10px;
-  font-weight: 500;
+  padding: 8px 4px;
+  font-size: 12px;
+  font-weight: 600;
 }
 
 .temp-grid {
@@ -531,7 +559,7 @@ button.danger.armed {
   display: flex;
   align-items: baseline;
   gap: 3px;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   min-width: 0;
 }
 .metric-val {
@@ -850,16 +878,6 @@ button.danger.armed {
   gap: 8px;
 }
 
-@media (max-width: 1180px) {
-  .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .card-info { grid-column: span 1; }
-}
-@media (max-width: 860px) {
-  .layout { grid-template-columns: 1fr; }
-  .sidebar { border-right: 0; border-bottom: 1px solid var(--border); }
-  .grid { grid-template-columns: 1fr; }
-  .card-job, .card-temps, .card-info { grid-column: span 1; }
-}
 .wb-tabs {
   display: flex;
   align-items: center;
@@ -869,11 +887,11 @@ button.danger.armed {
   border-bottom: 1px solid var(--border);
 }
 .wb-tab {
-  font-size: 12px;
+  font-size: 15px;
   font-weight: 600;
   color: var(--fg);
   padding: 4px 2px;
-  border-bottom: 2px solid var(--accent);
+  letter-spacing: .02em;
 }
 .printer-status-tag {
   font-size: 11px;
@@ -882,13 +900,6 @@ button.danger.armed {
   white-space: nowrap;
 }
 .printer-status-tag.offline { color: var(--danger); }
-.main {
-  padding: 16px 20px;
-  width: 100%;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
 .control-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -1090,6 +1101,7 @@ button.danger.armed {
   font-weight: 600;
 }
 .switch {
+  flex: none;
   width: 36px;
   height: 20px;
   border-radius: 999px;
@@ -1100,7 +1112,7 @@ button.danger.armed {
   align-items: center;
   transition: background-color .15s ease;
 }
-.switch.on {
+.switch.on, .switch.on:hover:not(:disabled) {
   background: var(--accent);
 }
 .switch-knob {
@@ -1324,25 +1336,39 @@ button.danger.armed {
   color: var(--muted);
   line-height: 1.4;
 }
-.dashboard-tools,#card-camera,.legend,.chart-range {display:flex;align-items:center;gap:12px;flex-wrap:wrap}
-.dashboard-tools > div {flex:1;min-width:190px}
-#connection-note {display:block;color:var(--muted);margin-top:4px}
-#card-camera {flex-direction:row;font-size:13px;padding:14px 20px}
-#card-camera span {flex:1;min-width:200px;color:var(--muted)}
-#card-camera {display:flex;flex-direction:column;align-items:stretch;gap:12px}
-.camera-head {display:flex;align-items:center;gap:10px;min-width:0}
-.camera-head .card-title {font-size:15px}
-.camera-stage {position:relative;width:100%;aspect-ratio:4/3;min-height:220px;background:#050607;border-radius:10px;overflow:hidden}
-#camera-video {display:block;width:100%;height:100%;object-fit:contain;background:#050607}
+.dashboard-tools, .legend, .chart-range {display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.dashboard-tools > div {flex:1;display:flex;align-items:center;gap:6px 16px;flex-wrap:wrap}
+#connection-note {color:var(--muted);font-size:12px}
+.camera-stage {
+  position: relative;
+  flex: 1;
+  min-height: 160px;
+  border-radius: 10px;
+  overflow: hidden;
+  background: radial-gradient(ellipse at center, #19283f, #080e18);
+}
+.camera-stage:has(video[hidden])::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: 46px;
+  height: 46px;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23748ba9' stroke-width='1.4' stroke-linejoin='round'%3E%3Crect x='2' y='6' width='13' height='12' rx='3'/%3E%3Cpath d='M15 10l7-4v12l-7-4'/%3E%3C/svg%3E") center/contain no-repeat;
+}
+#camera-video {position:absolute;inset:0;display:block;width:100%;height:100%;object-fit:contain;background:#050607}
 #camera-video[hidden] {display:none}
-#camera-button.cam-overlay {position:absolute;left:16px;bottom:16px;z-index:2;width:42px;height:42px;padding:0;border-radius:50%;background:#0878ff;color:#fff;font-size:0;box-shadow:0 2px 12px #0008}
+#camera-button.cam-overlay {position:absolute;left:16px;bottom:16px;z-index:2;width:42px;height:42px;padding:0;border-radius:50%;background:var(--accent);color:var(--accent-fg);font-size:0;box-shadow:0 2px 12px #0008}
 #camera-button.cam-overlay.stop {background:#ff4747}
 #camera-button.cam-overlay::after {content:"▶";font-size:14px}
 #camera-button.cam-overlay.stop::after {content:"■";font-size:13px}
 .camera-fullscreen {position:absolute;right:16px;bottom:16px;z-index:2;width:42px;height:42px;padding:0;border-radius:50%;background:#282b30;color:#fff}
-.temperature-history {gap:8px}
+.temperature-history {gap:6px;flex:1 0 auto}
+.temperature-history .card-head {margin-bottom:0;flex-wrap:wrap}
+.temperature-history .legend {margin-right:auto;margin-left:8px}
+.legend span::before {content:"";display:inline-block;width:8px;height:8px;border-radius:50%;background:currentColor;margin-right:6px}
 .chart-range {justify-content:space-between;padding-left:32px;font-size:11px;color:var(--muted)}
-#plot {width:100%;height:120px;margin:8px 0}
+#plot {width:100%;contain:size;height:0;min-height:86px;flex:1 0 86px;margin:4px 0}
 .legend {font-size:12px}
 #legend-nozzle {color:#ffab69}
 #legend-bed {color:#52c7e0}
@@ -1354,14 +1380,44 @@ button.danger.armed {
 #card-materials .spool-slot {min-width:0}
 #card-axis .axis-hint {line-height:1.4}
 .card-title,.control-tile .metric-label {white-space:normal}
-@media (min-width:1181px) and (max-width:1390px) {
-  .layout {grid-template-columns:228px minmax(0,1fr)}
+@media (max-width: 1499px), (max-height: 900px) {
+  .main {padding:12px;gap:10px}
+  .grid {gap:12px}
   .card {padding:14px}
-  .job-body {gap:12px}
+  .card-head {margin-bottom:10px}
+  .job-body {gap:12px;margin-bottom:12px}
+  .control-tile {padding:8px}
+  .step-switch {margin-bottom:8px}
+  .ace-tray {padding:8px;margin-bottom:8px}
+  .spool-slot {gap:4px}
+  .job-meta {gap:4px}
+  .controls {gap:4px}
+  .controls button {font-size:11px;gap:3px}
+  .control-tile .metric-label {gap:3px}
+  .control-tile .metric-val-row {gap:1px}
+  .control-tile .metric-sub {font-size:10px}
 }
-@media (min-width:1500px) {
+@media (max-width: 1180px) {
+  .grid {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .layout {height:100vh;min-height:0;overflow:auto;align-items:start}
+  .sidebar {min-width:0;height:100vh;position:sticky;top:0}
+  .temperature-history {flex:none}
+  #plot {flex:none;height:130px}
+}
+@media (max-width: 860px) {
+  .layout {grid-template-columns:minmax(0,1fr)}
+  .sidebar {border-right:0;border-bottom:1px solid var(--border);position:static;height:auto;padding:12px;gap:8px}
+  .printer-list {max-height:140px}
+  .grid {grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr))}
+}
+@media (max-width: 370px), (min-width:861px) and (max-width:940px), (min-width:1181px) and (max-width:1270px) {
+  .control-grid {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .controls {grid-template-columns:1fr 1fr}
+  .controls .danger {grid-column:1/-1}
+}
+@media (min-width:1500px) and (min-height:901px) {
   .main {padding:24px;gap:18px}
-  .grid {gap:18px;grid-template-rows:minmax(clamp(280px,32vh,480px),auto) minmax(clamp(290px,34vh,500px),auto)}
+  .grid {gap:18px;grid-template-rows:repeat(2,minmax(29vh,auto))}
   .card {padding:clamp(18px,1.25vw,32px)}
   .card .card-title,.dashboard-tools b {font-size:clamp(16px,1vw,23px)}
   .card .metric-label,.card .pill,.card .axis-hint,.legend,.card .step-btn,.card .job-file,
@@ -1369,6 +1425,7 @@ button.danger.armed {
     font-size:clamp(13px,.72vw,17px)
   }
   .card .metric-val,.ring-text {font-size:clamp(19px,1.25vw,32px)}
+  .card #light-state {font-size:18px}
   .card .job-state {font-size:clamp(24px,1.5vw,38px)}
   .control-tile {padding:16px}
   .ring-wrap,.ring {width:clamp(112px,7vw,180px);height:clamp(112px,7vw,180px)}
@@ -1377,14 +1434,13 @@ button.danger.armed {
 }
 @media (min-width:1900px) and (min-height:1000px) {
   .layout {grid-template-columns:320px minmax(0,1fr)}
-  .main {padding:32px;gap:24px}
-  .grid {gap:24px;grid-template-rows:minmax(36vh,auto) minmax(37vh,auto)}
+  .grid {grid-template-rows:repeat(2,minmax(31vh,auto))}
   .sidebar .printer-name,.sidebar .wb-tab {font-size:17px}
   .sidebar .printer-model,.sidebar .pill {font-size:14px}
   .sidebar .printer-item {padding:20px 12px}
   .axis-stage,.spool-drum {zoom:1.4}
-  .card-info .device-card-body {zoom:1.35}
-  .card .badge,.card .metric-sub,.card .device-kv,.card .job-details {font-size:14px}
+  .card-info .device-card-body {zoom:1.15}
+  .card .badge,.card .metric-sub,.card .device-kv,#job-details {font-size:14px}
 }
 </style>
 </head>
@@ -1486,9 +1542,9 @@ button.danger.armed {
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18h6"/><path d="M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7V17h8v-2.3A7 7 0 0 0 12 2z"/></svg>
               Light
             </div>
-            <div style="display:flex;align-items:center;justify-content:space-between;margin-top:6px">
-              <span class="metric-val" id="light-state" style="font-size:15px">Off</span>
-              <button class="switch" id="light-switch" onclick="toggleLight()" title="Toggle printer light"><span class="knob"></span></button>
+            <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:4px">
+              <span class="metric-val" id="light-state">Off</span>
+              <button class="switch" id="light-switch" onclick="toggleLight()" title="Toggle printer light"><span class="switch-knob"></span></button>
             </div>
           </div>
           <div class="control-tile" onclick="openControlModal()">
@@ -1570,8 +1626,8 @@ button.danger.armed {
       </section>
 
       <section class="card" id="card-camera">
+        <div class="card-head"><span class="card-title">Camera</span><span id="camera-state">Camera stopped</span></div>
         <div class="camera-stage">
-          <div class="camera-head"><span class="card-title">Camera</span><span id="camera-state">Live printer video</span></div>
           <video id="camera-video" playsinline autoplay muted hidden></video>
           <button id="camera-button" class="cam-overlay" onclick="toggleCamera()" title="Start camera">Start camera</button>
           <button class="camera-fullscreen" onclick="toggleCameraFullscreen()" title="Fullscreen" aria-label="Fullscreen">⛶</button>
@@ -1631,9 +1687,9 @@ button.danger.armed {
     <section class="card temperature-history" id="temperature-history">
       <div class="card-head">
         <span class="card-title">Temperature history</span>
+        <div class="legend"><span id="legend-nozzle">Nozzle</span><span id="legend-bed">Hotbed</span></div>
         <span class="pill">10 min</span>
       </div>
-      <div class="legend"><span id="legend-nozzle">Nozzle</span><span id="legend-bed">Hotbed</span></div>
       <canvas id="plot"></canvas>
       <div class="chart-range"><span>−10 min</span><span>−5 min</span><span>Now</span></div>
     </section>
@@ -1840,6 +1896,8 @@ const ru = {
   "Model Fan":"Обдув","Aux Fan":"Доп. обдув","Exhaust":"Вытяжка","Speed mode":"Скорость","Quiet":"Тихо","Standard":"Обычно","Sport":"Спорт",
   "About Device":"Об устройстве","Firmware info":"О прошивке","Details":"Подробности","Account settings":"Настройки аккаунта",
   "Disconnect":"Выйти","Model":"Модель","Firmware":"Прошивка","Temp":"Темп.","Telemetry":"Телеметрия","Camera":"Камера",
+  "Camera stopped":"Камера выключена","Start camera":"Включить камеру","Stop camera":"Выключить камеру",
+  "Fullscreen":"На весь экран","Live":"В эфире",
   "Materials":"Материалы","Spool":"Катушка","Drying":"Сушка","Drying temp":"Температура сушки","Remaining":"Осталось",
   "Axis Control":"Перемещение осей","Print time":"Время печати","Filament used":"Расход пластика","Print count":"Заданий",
   "Device name":"Имя устройства","MAC address":"MAC-адрес","Bind time":"Дата привязки","Material settings":"Настройки материала",
@@ -1874,6 +1932,8 @@ const ru = {
 let russian = navigator.language.toLowerCase().startsWith("ru");
 try { const saved = localStorage.getItem("anysharik.language"); if (saved) russian = saved === "ru"; } catch {}
 const t = text => russian && Object.hasOwn(ru,text) ? ru[text] : text;
+// Several English labels share one Russian translation (e.g. Camera and Chamber).
+const originalLabels = new WeakMap();
 function translateLabels() {
   document.documentElement.lang = russian ? "ru" : "en";
   q("language").textContent = russian ? "EN" : "RU";
@@ -1882,10 +1942,16 @@ function translateLabels() {
   while (walk.nextNode()) {
     const node = walk.currentNode, label = node.data.trim();
     if (!label || !Object.hasOwn(labels,label) || node.parentElement.closest("script,.printer-name,.printer-model,#printer-title,#job-file,#info-name,#auth-label,#move-title")) continue;
-    if (labels[label] !== label) node.data = node.data.replace(label,labels[label]);
+    if (russian) originalLabels.set(node, label);
+    const original = originalLabels.get(node);
+    const translated = !russian && ru[original] === label ? original : labels[label];
+    if (translated !== label) node.data = node.data.replace(label,translated);
   }
   document.querySelectorAll("[title]").forEach(el => {
-    if (Object.hasOwn(labels,el.title)) el.title = labels[el.title];
+    if (!Object.hasOwn(labels,el.title)) return;
+    if (russian) originalLabels.set(el, el.title);
+    const original = originalLabels.get(el);
+    el.title = !russian && ru[original] === el.title ? original : labels[el.title];
   });
 }
 function switchLanguage() {
@@ -2272,7 +2338,7 @@ function toggleLight() {
   const nextOn = !app.lightOn;
   app.lightOn = nextOn;
   q("light-switch").classList.toggle("on", nextOn);
-  setText("light-state", nextOn ? "On" : "Off");
+  setText("light-state", t(nextOn ? "On" : "Off"));
   orca.postMessage({ device_id: app.selected, action: "set_light", on: nextOn });
 }
 
@@ -2625,7 +2691,7 @@ function renderStatus(s, isMqtt) {
     const m = s.remain_min % 60;
     detailParts.push((russian ? "Осталось " : "Left ") + (h ? h + (russian?" ч ":"h ") : "") + m + (russian?" мин":"m"));
     const eta = new Date(Date.now() + s.remain_min * 60000);
-    detailParts.push((russian?"К ":"ETA ") + eta.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }));
+    detailParts.push((russian?"К\u00a0":"ETA\u00a0") + eta.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }));
   }
   const detailsEl = q("job-details");
   if (detailsEl) {
@@ -2837,7 +2903,7 @@ async function startCamera(credentials,deviceId){
     q("camera-button").classList.add("cam-overlay");
     cameraPc=new RTCPeerConnection({iceServers:[]});
     cameraPc.addTransceiver("video",{direction:"recvonly"});
-    cameraPc.ontrack=e=>{q("camera-video").srcObject=e.streams[0];q("camera-video").hidden=false;q("camera-state").textContent="Live";q("camera-button").classList.add("stop");q("camera-button").title=t("Stop camera")};
+    cameraPc.ontrack=e=>{q("camera-video").srcObject=e.streams[0];q("camera-video").hidden=false;q("camera-state").textContent=t("Live");q("camera-button").classList.add("stop");q("camera-button").textContent=q("camera-button").title=t("Stop camera")};
     const offer=await cameraPc.createOffer(); await cameraPc.setLocalDescription(offer);
     await new Promise(resolve=>{if(cameraPc.iceGatheringState==="complete")resolve();else cameraPc.addEventListener("icegatheringstatechange",()=>{if(cameraPc.iceGatheringState==="complete")resolve()},{once:false})});
     const sdp=cameraPc.localDescription.sdp;
@@ -2850,7 +2916,7 @@ async function finishCamera(answer){
   catch(e){q("camera-state").textContent=String(e);stopCamera()}
   finally{cameraCredentials=null}
 }
-function stopCamera(){if(cameraPc&&cameraSid)orca.postMessage({action:"camera_close",device_id:app.selected,session_id:cameraSid});if(cameraPc){cameraPc.close();cameraPc=null}cameraCredentials=null;q("camera-video").srcObject=null;q("camera-video").hidden=true;q("camera-button").classList.remove("stop");q("camera-button").title=t("Start camera");q("camera-state").textContent=t("Camera stopped")}
+function stopCamera(){if(cameraPc&&cameraSid)orca.postMessage({action:"camera_close",device_id:app.selected,session_id:cameraSid});if(cameraPc){cameraPc.close();cameraPc=null}cameraCredentials=null;q("camera-video").srcObject=null;q("camera-video").hidden=true;q("camera-button").classList.remove("stop");q("camera-button").textContent=q("camera-button").title=t("Start camera");q("camera-state").textContent=t("Camera stopped")}
 function toggleCameraFullscreen(){const stage=q("camera-video").parentElement;if(document.fullscreenElement)document.exitFullscreen();else stage.requestFullscreen?.()}
 window.addEventListener("beforeunload",stopCamera);
 
@@ -2875,8 +2941,8 @@ setInterval(() => {
   }
 }, 5000);
 </script>
-<div id="auth-gate" style="position:fixed;inset:0;background:rgba(15,15,15,.96);display:grid;place-items:center;z-index:1000">
-  <div style="width:min(420px,calc(100vw - 40px));background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:24px;text-align:center">
+<div id="auth-gate" style="position:fixed;inset:0;background:radial-gradient(ellipse at top,var(--accent-soft),transparent 65%),var(--bg);display:grid;place-items:center;z-index:1000">
+  <div style="width:min(420px,calc(100vw - 40px));background:var(--surface);border:1px solid var(--border);border-radius:18px;box-shadow:0 24px 60px #0004;padding:32px;text-align:center">
     <h2 style="margin:0 0 12px;font-size:17px">Sign in to Anycubic Cloud</h2>
     <p id="auth-gate-text" style="color:var(--muted);line-height:1.5;margin:0 0 20px">Sign in is required before you can use printer controls.</p>
     <button id="auth-gate-button" class="primary">Sign in</button>
