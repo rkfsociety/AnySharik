@@ -119,7 +119,8 @@ class MqttTelemetry:
                     if ca.is_file():
                         ctx.load_verify_locations(cafile=str(ca))
                     if has_cert:
-                        ctx.load_cert_chain(str(cert), password=b"")
+                        key = DATA_DIR / "mqtt-client.key"
+                        ctx.load_cert_chain(str(cert), keyfile=str(key) if key.is_file() else None, password=b"")
                 except OSError:
                     self.state = "cert_load"
                     logging.warning("Cannot load MQTT certificate files")
@@ -132,6 +133,9 @@ class MqttTelemetry:
                     return
                 sock.sendall(_connect(client, user, encrypted))
                 kind, connack = _packet(sock)
+                if kind == 2 and len(connack) == 2 and connack[1] in (4, 5):
+                    self.state = "auth"
+                    return
                 if kind != 2 or len(connack) < 2 or connack[1] != 0:
                     raise ConnectionError("MQTT broker rejected the connection")
                 topic = f"anycubic/anycubicCloud/v1/+/public/{self.machine_type}/{self.printer_key}/#"
@@ -169,15 +173,17 @@ class MqttTelemetry:
                 if isinstance(exc, ssl.SSLCertVerificationError):
                     self.state = "verify"
                 elif isinstance(exc, ssl.SSLError):
-                    if not has_cert and getattr(exc, "reason", None) in (
-                            "SSLV3_ALERT_HANDSHAKE_FAILURE", "TLSV13_ALERT_CERTIFICATE_REQUIRED"):
+                    reason = getattr(exc, "reason", None)
+                    if not has_cert and reason == "TLSV13_ALERT_CERTIFICATE_REQUIRED":
                         self.state = "no_cert"
+                    elif reason == "SSLV3_ALERT_HANDSHAKE_FAILURE":
+                        self.state = "handshake" if has_cert else "handshake_no_cert"
                     else:
                         self.state = "tls"
                 else:
                     self.state = "retry"
                 if not self.stop_event.is_set():
-                    logging.warning("MQTT unavailable (%s), retry in %ss", type(exc).__name__, delay)
+                    logging.warning("MQTT unavailable (%s), retry in %ss", self.state, delay)
             finally:
                 self._socket = None
                 if sock is not None:

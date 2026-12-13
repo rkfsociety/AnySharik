@@ -1379,6 +1379,11 @@ button.danger.armed {
   #mqtt-detail { max-width: 100%; }
 }
 #connection-note {color:var(--muted);font-size:12px}
+#camera-state.live { color: var(--ok); font-weight: 600; }
+#camera-state.live::before {
+  content:""; display:inline-block; width:.55em; height:.55em; margin-right:.5em;
+  background:currentColor; border-radius:50%; box-shadow:0 0 8px currentColor;
+}
 .camera-stage {
   position: relative;
   width: min(100%, calc(34vh * 16 / 9));
@@ -1414,6 +1419,14 @@ button.danger.armed {
 #camera-button.cam-overlay::after {content:"▶";font-size:14px}
 #camera-button.cam-overlay.stop::after {content:"■";font-size:13px}
 .camera-fullscreen {position:absolute;right:16px;bottom:16px;z-index:2;width:42px;height:42px;padding:0;border-radius:50%;background:#282b30;color:#fff}
+.temperature-history {position:relative}
+#sample-tip {
+  position:absolute; z-index:2; pointer-events:none; white-space:pre-line;
+  padding:8px 12px; border:1px solid var(--border); border-radius:9px;
+  color:var(--fg); background:var(--surface-2); box-shadow:0 4px 14px #0004;
+  font-size:clamp(12px,.65vw,16px);
+}
+#plot {cursor:crosshair}
 .temperature-history {gap:6px;flex:1 0 auto}
 .temperature-history .card-head {margin-bottom:0;flex-wrap:wrap}
 .temperature-history .legend {margin-right:auto;margin-left:8px}
@@ -1535,7 +1548,12 @@ button.danger.armed {
   .switch {zoom:1.5}
   .control-tile {padding:18px;gap:10px}
   .card-info .device-card-body {zoom:1.3}
-  #device-slide-icon {width:105px;height:118px}
+  #device-slide-icon {width:clamp(108px,5.6vw,160px);height:auto;aspect-ratio:96/108}
+  .device-card-body {gap:24px}
+  .device-kv {row-gap:8px}
+  .job-body:has(.ready) {padding-inline:4%;gap:clamp(32px,3vw,80px)}
+  .job-body:has(.ready) .job-meta {gap:12px}
+  .job-body:has(.ready) .ring-wrap, .job-body .ready .ring {width:clamp(180px,8vw,240px);height:auto;aspect-ratio:1}
 }
 </style>
 </head>
@@ -1567,6 +1585,36 @@ button.danger.armed {
       <rect x="55" y="10" width="20" height="13" rx="2" fill="#101c2b"/>
       <path stroke="#69e1d1" stroke-width="2" d="M59 14h12m-12 4h7"/>
       <path stroke="#455361" stroke-width="2" d="M15 90h16m53-43v24m3-26v24"/>
+    </symbol>
+    <symbol id="open-frame" viewBox="0 0 96 108">
+      <ellipse cx="47" cy="99" rx="46" ry="6" fill="#0004"/>
+      <path fill="#1a2230" d="M9 90h13v10H9zm55 0h13v10H64z"/>
+      <path fill="url(#case)" d="M6 81h74v15H6zm5-2V9h66v70h-8V17H19v62z"/>
+      <path fill="#374659" d="M80 81l9-8v16l-9 7zM18 17h3v60h-3zm59-8 4 4v63h-4z"/>
+      <path stroke="#212e3e" stroke-width="7" d="M8 42h72"/>
+      <path stroke="#a6b3c0" stroke-width="2" d="M8 41h72"/>
+      <rect x="30" y="31" width="23" height="22" rx="4" fill="url(#case)"/>
+      <circle cx="41" cy="42" r="8" fill="#222e39"/><circle cx="41" cy="42" r="4" fill="#667787"/>
+      <path fill="#ffab69" d="M38 53h7l-3 6z"/>
+      <path fill="#202c38" d="M7 73h67v6H7z"/>
+      <path fill="#b29a76" d="m7 73 13-10h63l-9 10z"/>
+      <rect x="71" y="68" width="22" height="17" rx="2" fill="#101c2b" stroke="#8b99a9"/>
+      <path stroke="#69e1d1" stroke-width="2" d="M75 73h14m-14 5h8"/>
+    </symbol>
+    <symbol id="kobra-2" viewBox="0 0 96 108">
+      <use href="#open-frame"/><path stroke="#3085d6" stroke-width="4" d="M12 11h64M31 52h21"/>
+    </symbol>
+    <symbol id="kobra-3" viewBox="0 0 96 108">
+      <use href="#open-frame"/><path stroke="#f09b46" stroke-width="4" d="M30 33h23M10 84h20"/>
+      <path fill="none" stroke="#bac4cd" stroke-width="2" d="M42 31Q36 -13 80 14"/>
+    </symbol>
+    <symbol id="photon" viewBox="0 0 96 108">
+      <rect x="15" y="7" width="66" height="80" rx="6" fill="url(#glass)"/>
+      <path stroke="#81909e" stroke-width="7" d="M48 16v52M28 39h40"/>
+      <rect x="14" y="6" width="68" height="73" rx="5" fill="#efb93888" stroke="#ffd680"/>
+      <rect x="13" y="77" width="70" height="22" rx="3" fill="url(#case)"/>
+      <rect x="35" y="81" width="26" height="14" rx="2" fill="#16394a"/>
+      <path stroke="#69e1d1" stroke-width="2" d="M39 85h18m-18 5h10"/>
     </symbol>
     <symbol id="fan-art" viewBox="0 0 24 24" fill="currentColor">
       <path id="blade" d="M10 9C3 1 15 0 16 4c1 3-2 5-3 5z"/>
@@ -1656,7 +1704,7 @@ button.danger.armed {
             </div>
             <div class="metric-val-row inline-val" id="ctrl-val-nozzle" onclick="editInlineControl(event, 'nozzle')" title="Click number to edit target">
               <div class="metric-val" id="temp-nozzle">--&deg;C</div>
-              <div class="metric-sub" id="temp-nozzle-target">/ --</div>
+              <div class="metric-sub" id="temp-nozzle-target"></div>
             </div>
             <div class="temp-bar"><span id="bar-nozzle"></span></div>
           </div>
@@ -1667,7 +1715,7 @@ button.danger.armed {
             </div>
             <div class="metric-val-row inline-val" id="ctrl-val-bed" onclick="editInlineControl(event, 'bed')" title="Click number to edit target">
               <div class="metric-val" id="temp-bed">--&deg;C</div>
-              <div class="metric-sub" id="temp-bed-target">/ --</div>
+              <div class="metric-sub" id="temp-bed-target"></div>
             </div>
             <div class="temp-bar"><span id="bar-bed"></span></div>
           </div>
@@ -1818,6 +1866,7 @@ button.danger.armed {
         <span class="pill">10 min</span>
       </div>
       <canvas id="plot"></canvas>
+      <output id="sample-tip" hidden></output>
       <div class="chart-range"><span>−10 min</span><span>−5 min</span><span>Now</span></div>
     </section>
   </main>
@@ -2043,7 +2092,10 @@ const ru = {
   "Cloud operation failed":"Не удалось выполнить команду","Printer offline":"Принтер не в сети",
   "Open Anycubic Cloud ↗":"Открыть Anycubic Cloud ↗","Use the Anycubic app for live video. This panel does not receive the stream.":"Для просмотра видео используйте приложение Anycubic. Панель не получает видеопоток.",
   "Cloud · HTTPS":"Облако · HTTPS","MQTT live":"MQTT · онлайн","MQTT connecting":"Подключение MQTT","Connecting":"Подключение",
-  "TLS rejected without a client certificate":"сервер отклонил TLS без клиентского сертификата",
+  "Client certificate required":"сервер запросил клиентский сертификат",
+  "TLS handshake failed":"не удалось согласовать TLS",
+  "TLS handshake failed. No client certificate configured":"не удалось согласовать TLS. Клиентский сертификат не настроен",
+  "Broker rejected sign-in":"брокер отклонил авторизацию",
   "Cannot load certificate files":"не удалось загрузить сертификаты",
   "Server certificate verification failed":"сертификат сервера не прошёл проверку",
   "No fresh data":"Данные устарели","Checking status":"Получение статуса","TLS unavailable":"Ошибка TLS",
@@ -2549,13 +2601,16 @@ function setText(id, value) {
   if (el) el.textContent = value;
 }
 
+function showTarget(key, value) {
+  setText("temp-" + key + "-target", Number(value) > 0 ? "/" + value + "°C" : "");
+}
+
 function applyTargetValue(key, val) {
   const limits = { nozzle: [0, 320], bed: [0, 120], chamber: [0, 65], fan_model: [0, 100], fan_aux: [0, 100], fan_exhaust: [0, 100] };
   const [lo, hi] = limits[key] || [0, 100];
   const num = Math.max(lo, Math.min(hi, Math.round(Number(val) || 0)));
   app.targets[key] = num;
-  if (key === "nozzle") setText("temp-nozzle-target", "/" + num + "°C");
-  else if (key === "bed") setText("temp-bed-target", "/" + num + "°C");
+  if (key === "nozzle" || key === "bed") showTarget(key, num);
   else if (key === "chamber") setText("temp-chamber-target", "/" + num + "°C");
   else if (key === "fan_model") setText("fan-model", num + "%");
   else if (key === "fan_aux") setText("fan-aux", num + "%");
@@ -2656,6 +2711,14 @@ function renderAuth() {
   q("auth-label").textContent = app.auth ? (app.email || "Connected") : "Not connected";
 }
 
+function printerArt(model) {
+  if (/photon/i.test(model)) return "#photon";
+  if (/kobra[ -]*2/i.test(model)) return "#kobra-2";
+  if (/kobra[ -]*3/i.test(model)) return "#kobra-3";
+  if (/kobra/i.test(model) && !/kobra[ -]*s/i.test(model)) return "#open-frame";
+  return "#printer-art";
+}
+
 function renderPrinters() {
   const list = q("printer-list");
   if (!app.printers.length) {
@@ -2681,6 +2744,8 @@ function renderPrinters() {
   }
 
   const chosen = app.printers.find(p => Number(p.id) === Number(app.selected));
+  const art = printerArt(chosen?.model || "");
+  document.querySelectorAll(".device-preview use").forEach(icon => icon.setAttribute("href", art));
   const hasPrinter = !!chosen;
   const isOnline = !!(chosen && chosen.online);
   if (!isOnline) {
@@ -2837,10 +2902,10 @@ function renderStatus(s, isMqtt) {
   }
   if (!app.editingInline) {
     setText("temp-nozzle", isOnline && s.nozzle != null ? s.nozzle + "°C" : "--°C");
-    setText("temp-nozzle-target", "/" + (isOnline && s.nozzle_target != null ? s.nozzle_target + "°C" : "--"));
+    showTarget("nozzle", isOnline ? s.nozzle_target : null);
     q("bar-nozzle").style.width = isOnline ? tempRatio(s.nozzle, s.nozzle_target) + "%" : "0%";
     setText("temp-bed", isOnline && s.bed != null ? s.bed + "°C" : "--°C");
-    setText("temp-bed-target", "/" + (isOnline && s.bed_target != null ? s.bed_target + "°C" : "--"));
+    showTarget("bed", isOnline ? s.bed_target : null);
     q("bar-bed").style.width = isOnline ? tempRatio(s.bed, s.bed_target) + "%" : "0%";
     setText("fan-model", isOnline ? (app.targets.fan_model || 0) + "%" : "--");
     setText("fan-aux", isOnline ? (app.targets.fan_aux || 0) + "%" : "--");
@@ -2873,6 +2938,34 @@ function renderStatus(s, isMqtt) {
 }
 
 const samples = [];
+const plot = q("plot"), sampleTip = q("sample-tip");
+let plotScale, pointerX;
+plot.addEventListener("pointerleave", () => { pointerX = null; sampleTip.hidden = true; });
+plot.addEventListener("pointermove", event => {
+  pointerX = event.clientX;
+  showSample();
+});
+function showSample() {
+  sampleTip.hidden = true;
+  if (pointerX == null || !samples.length || !plotScale) return;
+  const rect = plot.getBoundingClientRect();
+  const x = (pointerX - rect.left) * plot.clientWidth / rect.width;
+  const at = plotScale.from + (x - plotScale.left) / plotScale.width * 600000;
+  const nearest = samples.reduce((a,b) => Math.abs(a.at-at) < Math.abs(b.at-at) ? a : b);
+  if (x < plotScale.left || Math.abs(nearest.at-at) > 10000) return;
+  const temp = value => value == null ? "—" :
+    Number(value).toLocaleString(russian ? "ru" : "en", {maximumFractionDigits:1}) + "°C";
+  sampleTip.textContent = [
+    new Date(nearest.at).toLocaleTimeString(),
+    t("Nozzle") + "  " + temp(nearest.nozzle),
+    t("Hotbed") + "  " + temp(nearest.bed)
+  ].join("\n");
+  sampleTip.hidden = false;
+  const pos = plot.offsetLeft + x;
+  const room = plot.offsetParent.clientWidth - sampleTip.offsetWidth - 8;
+  sampleTip.style.left = Math.max(8, pos + 12 <= room ? pos + 12 : pos - sampleTip.offsetWidth - 12) + "px";
+  sampleTip.style.top = Math.max(4, plot.offsetTop + (plot.clientHeight - sampleTip.offsetHeight) / 2) + "px";
+}
 function plotTemperatures() {
   const canvas = q("plot"), w = canvas.clientWidth, h = canvas.clientHeight;
   if (!w || !h) return;
@@ -2889,6 +2982,8 @@ function plotTemperatures() {
   ctx.font = font.fontSize + " " + font.fontFamily;
   const left = Math.ceil(ctx.measureText("000°").width) + 8;
   range.style.paddingLeft = left + "px";
+  plotScale = {from,left,width:w-left-6};
+  showSample();
   ctx.fillStyle = getComputedStyle(q("connection-note")).color;
   for(let i=0;i<=4;i++){
     const value=i*max/4;
@@ -2921,7 +3016,7 @@ function plotTemperatures() {
     }
     for(const sample of samples) {
       if(sample[key]==null) {finishSegment();continue;}
-      const x=left+(sample.at-from)/600000*(w-left-6);
+      const x=left+(sample.at-from)/600000*plotScale.width;
       const top=y(sample[key]);
       if(!prev || sample.at-prev.at>20000) {
         finishSegment();
@@ -2953,7 +3048,8 @@ function showTransport(){
   }
   q("connection").textContent = t(name);
   const reason = {
-    no_cert:"TLS rejected without a client certificate",cert_load:"Cannot load certificate files",
+    handshake:"TLS handshake failed",handshake_no_cert:"TLS handshake failed. No client certificate configured",
+    auth:"Broker rejected sign-in",no_cert:"Client certificate required",cert_load:"Cannot load certificate files",
     verify:"Server certificate verification failed",tls:"TLS unavailable",retry:"Reconnecting",
     subscribed:"Connected, awaiting data",off:"Disabled"
   };
@@ -3045,7 +3141,9 @@ orca.onMessage(d => {
 
 let cameraPc=null,cameraCredentials=null,cameraSid=null;
 q("camera-video").addEventListener("playing", () => {
-  if (!q("camera-video").hidden) q("camera-state").textContent = t("Live");
+  if (q("camera-video").hidden) return;
+  q("camera-state").classList.add("live");
+  q("camera-state").textContent = t("Live");
 });
 function toggleCamera(){
   if(cameraPc){stopCamera();return}
@@ -3072,7 +3170,7 @@ async function finishCamera(answer){
   catch(e){stopCamera();q("camera-state").textContent=String(e)}
   finally{cameraCredentials=null}
 }
-function stopCamera(){q("camera-video").parentElement.classList.remove("connecting");if(cameraPc&&cameraSid)orca.postMessage({action:"camera_close",device_id:app.selected,session_id:cameraSid});if(cameraPc){cameraPc.close();cameraPc=null}cameraCredentials=null;q("camera-video").srcObject=null;q("camera-video").hidden=true;q("camera-button").classList.remove("stop");q("camera-button").textContent=q("camera-button").title=t("Start camera");q("camera-state").textContent=t("Camera stopped")}
+function stopCamera(){q("camera-state").classList.remove("live");q("camera-video").parentElement.classList.remove("connecting");if(cameraPc&&cameraSid)orca.postMessage({action:"camera_close",device_id:app.selected,session_id:cameraSid});if(cameraPc){cameraPc.close();cameraPc=null}cameraCredentials=null;q("camera-video").srcObject=null;q("camera-video").hidden=true;q("camera-button").classList.remove("stop");q("camera-button").textContent=q("camera-button").title=t("Start camera");q("camera-state").textContent=t("Camera stopped")}
 function toggleCameraFullscreen(){const stage=q("camera-video").parentElement;if(document.fullscreenElement)document.exitFullscreen();else stage.requestFullscreen?.()}
 window.addEventListener("beforeunload",stopCamera);
 

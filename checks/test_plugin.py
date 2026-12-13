@@ -601,11 +601,13 @@ class PluginTests(unittest.TestCase):
         self.assertTrue(self.agent._transport(self.idle_status())["mqtt"])
 
     def test_mqtt_tls_diagnostics(self):
-        for cert, error, expected in [
-            (False, ssl.SSLError(), "no_cert"),
-            (True, ssl.SSLError(), "tls"),
-            (False, ssl.SSLCertVerificationError(), "verify"),
-            (True, OSError(), "cert_load"),
+        for cert, error, reason, expected in [
+            (False, ssl.SSLError(), "TLSV13_ALERT_CERTIFICATE_REQUIRED", "no_cert"),
+            (False, ssl.SSLError(), "SSLV3_ALERT_HANDSHAKE_FAILURE", "handshake_no_cert"),
+            (True, ssl.SSLError(), "SSLV3_ALERT_HANDSHAKE_FAILURE", "handshake"),
+            (True, ssl.SSLError(), "OTHER", "tls"),
+            (False, ssl.SSLCertVerificationError(), None, "verify"),
+            (True, OSError(), None, "cert_load"),
         ]:
             with self.subTest(expected=expected), tempfile.TemporaryDirectory() as folder:
                 root = Path(folder)
@@ -614,7 +616,7 @@ class PluginTests(unittest.TestCase):
                 client = mqtt.MqttTelemetry("test", "fake", "model", "key", Mock())
                 ctx = Mock()
                 if isinstance(error, ssl.SSLError):
-                    error.reason = "SSLV3_ALERT_HANDSHAKE_FAILURE"
+                    error.reason = reason
                     ctx.wrap_socket.side_effect = error
                 else:
                     ctx.load_cert_chain.side_effect = error
@@ -624,3 +626,19 @@ class PluginTests(unittest.TestCase):
                     client._run()
                 self.assertEqual(client.state, expected)
                 client.on_state.assert_not_called()
+
+    def test_mqtt_separate_key_and_broker_auth_refusal(self):
+        with tempfile.TemporaryDirectory() as folder:
+            cert = Path(folder) / "mqtt-client.pem"
+            key = Path(folder) / "mqtt-client.key"
+            cert.touch()
+            key.touch()
+            client = mqtt.MqttTelemetry("test", "fake", "model", "key", Mock())
+            ctx = Mock()
+            ctx.wrap_socket.return_value.recv = io.BytesIO(b"\x20\x02\x00\x05").read
+            with patch.object(mqtt, "DATA_DIR", Path(folder)), patch.object(mqtt.socket, "create_connection"), \
+                    patch.object(ssl, "create_default_context", return_value=ctx):
+                client._run()
+            ctx.load_cert_chain.assert_called_once_with(str(cert), keyfile=str(key), password=b"")
+            self.assertEqual(client.state, "auth")
+            client.on_state.assert_not_called()
