@@ -13,9 +13,11 @@ PAGE = r"""<!doctype html>
   --accent-fg: var(--orca-accent-fg, #ffffff);
   --border: var(--orca-border, rgba(255, 255, 255, 0.08));
   --font: var(--orca-font, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif);
-  --surface: color-mix(in srgb, var(--bg) 94%, #aecaff);
-  --surface-2: color-mix(in srgb, var(--bg) 88%, #aecaff);
+  --surface: color-mix(in srgb, var(--bg) 94%, var(--fg));
+  --surface-2: color-mix(in srgb, var(--bg) 88%, var(--fg));
   --accent-soft: color-mix(in srgb, var(--accent) 14%, transparent);
+  --nozzle: #ffab69;
+  --bed: #52c7e0;
   --ok: #40d59a;
   --warn: #e0912c;
   --danger: #ff747e;
@@ -395,7 +397,7 @@ button.danger.armed {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 15px;
-  box-shadow: 0 4px 14px #0002, inset 0 1px #ffffff05;
+  box-shadow: 0 5px 16px #0002, inset 0 1px #ffffff0a;
   padding: 16px;
   display: flex;
   flex-direction: column;
@@ -463,6 +465,11 @@ button.danger.armed {
   border-radius: 50%;
   background: var(--surface);
 }
+.ring-wrap.ready .ring { background: color-mix(in srgb, var(--ok) 28%, var(--surface)); }
+.ring-wrap.ready .ring-text { display: none; }
+.ready-icon { display: none; }
+.ring-wrap.ready .ready-icon { display: block; position: absolute; width: 47%; color: var(--ok); }
+#job-badge[hidden] { display: none; }
 .ring-text {
   position: absolute;
   font-size: 18px;
@@ -1338,14 +1345,34 @@ button.danger.armed {
 }
 .dashboard-tools, .legend, .chart-range {display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 .dashboard-tools > div {flex:1;display:flex;align-items:center;gap:6px 16px;flex-wrap:wrap}
+.diagnostics { position: relative; }
+.diagnostics button {
+  width: 22px; height: 22px; padding: 0; border-radius: 50%;
+  font-weight: 700; color: var(--muted);
+}
+#mqtt-detail {
+  display: none; position: absolute; top: 100%; left: 0; z-index: 20;
+  width: min(320px, 80vw); padding: 12px; border-radius: 10px;
+  color: var(--fg); background: var(--surface-2); box-shadow: 0 6px 20px #0005;
+}
+.diagnostics:is(:hover,:focus-within) #mqtt-detail { display: block; }
+@media (max-width: 1180px) {
+  .dashboard-tools > div { position: relative; column-gap: 8px; }
+  .diagnostics { position: static; }
+  #mqtt-detail { max-width: 100%; }
+}
 #connection-note {color:var(--muted);font-size:12px}
 .camera-stage {
   position: relative;
-  flex: 1;
-  min-height: 160px;
+  width: min(100%, calc(34vh * 16 / 9));
+  aspect-ratio: 16 / 9;
+  margin: auto;
+  flex: none;
   border-radius: 10px;
   overflow: hidden;
-  background: radial-gradient(ellipse at center, #19283f, #080e18);
+  background: radial-gradient(ellipse at center, var(--accent-soft), transparent 75%), color-mix(in srgb, var(--bg) 65%, black);
+}
+.camera-stage:fullscreen { width: 100%; height: 100%; aspect-ratio: auto;
 }
 .camera-stage:has(video[hidden])::before {
   content: "";
@@ -1367,22 +1394,41 @@ button.danger.armed {
 .temperature-history .card-head {margin-bottom:0;flex-wrap:wrap}
 .temperature-history .legend {margin-right:auto;margin-left:8px}
 .legend span::before {content:"";display:inline-block;width:8px;height:8px;border-radius:50%;background:currentColor;margin-right:6px}
-.chart-range {justify-content:space-between;padding-left:32px;font-size:11px;color:var(--muted)}
+.chart-range {justify-content:space-between;font-size:clamp(12px,.75vw,16px);color:var(--muted)}
 #plot {width:100%;contain:size;height:0;min-height:86px;flex:1 0 86px;margin:4px 0}
 .legend {font-size:12px}
-#legend-nozzle {color:#ffab69}
-#legend-bed {color:#52c7e0}
-#card-axis .axis-stage {display:flex;justify-content:space-around;flex:1;align-items:center}
+#legend-nozzle {color:var(--nozzle)}
+#legend-bed {color:var(--bed)}
+#bar-nozzle {background:var(--nozzle)}
+#bar-bed {background:var(--bed)}
 #card-axis .step-switch {display:flex}
 #card-axis .step-btn {flex:1}
 #card-axis button:disabled {opacity:.45;cursor:not-allowed}
 #card-materials .ace-tray {flex:1;align-items:center}
 #card-materials .spool-slot {min-width:0}
+.external .card-head .pill {display:none}
+.external .ace-tray {grid-template-columns:1fr; margin:0; padding:8px}
+.external .spool-slot {
+  display:grid; grid-template-columns:auto auto; align-content:center; justify-content:center;
+  gap:4px clamp(16px,2vw,48px); height:100%; text-align:left;
+}
+.external .spool-drum {
+  grid-row:1 / 3; width:clamp(64px,5vw,128px); height:auto; aspect-ratio:4/5;
+  border-radius:14%; box-shadow:inset 0 2px #fff3,0 6px 12px #0002;
+}
+.external .spool-type {align-self:end; font-size:clamp(20px,1.3vw,32px); font-weight:650}
+.external-label {align-self:start; color:var(--muted); font-size:clamp(12px,.7vw,17px)}
+#speed-mode-group {display:flex;gap:4px;background:var(--surface-2);border-radius:999px;padding:3px}
+#card-axis .axis-stage {justify-content:center;gap:clamp(24px,3vw,72px)}
+.dpad-btn, .z-rail button {border-radius:10px;color:var(--fg)}
+.dpad-home {background:var(--accent);color:var(--accent-fg)}
 #card-axis .axis-hint {line-height:1.4}
 .card-title,.control-tile .metric-label {white-space:normal}
 @media (max-width: 1499px), (max-height: 900px) {
-  .main {padding:12px;gap:10px}
+  .main {padding:12px;gap:8px}
   .grid {gap:12px}
+  #speed-mode-group {padding:2px;gap:2px}
+  #speed-mode-group button {padding:4px 7px}
   .card {padding:14px}
   .card-head {margin-bottom:10px}
   .job-body {gap:12px;margin-bottom:12px}
@@ -1421,7 +1467,7 @@ button.danger.armed {
   .card {padding:clamp(18px,1.25vw,32px)}
   .card .card-title,.dashboard-tools b {font-size:clamp(16px,1vw,23px)}
   .card .metric-label,.card .pill,.card .axis-hint,.legend,.card .step-btn,.card .job-file,
-  .card .spool-type,.card .seg-tab,.card .btn-inline,.card #last-update,#connection-note,#card-camera {
+  .card:not(.external) .spool-type,.card .seg-tab,.card .btn-inline,.card #last-update,#connection-note,#card-camera {
     font-size:clamp(13px,.72vw,17px)
   }
   .card .metric-val,.ring-text {font-size:clamp(19px,1.25vw,32px)}
@@ -1438,9 +1484,24 @@ button.danger.armed {
   .sidebar .printer-name,.sidebar .wb-tab {font-size:17px}
   .sidebar .printer-model,.sidebar .pill {font-size:14px}
   .sidebar .printer-item {padding:20px 12px}
-  .axis-stage,.spool-drum {zoom:1.4}
+  .axis-stage {zoom:1.45}
+  .card:not(.external) .spool-drum {zoom:1.4}
+  .control-tile .metric-label svg, .switch, .camera-stage button {zoom:1.25}
+  .control-grid {gap:12px}
+  .control-tile {padding:14px;justify-content:center;gap:8px}
+  .card #light-state {font-size:clamp(18px,1vw,22px)}
+  .card #camera-state, .chart-range, .card .metric-sub {font-size:clamp(14px,.68vw,17px)}
+  .step-btn {padding:7px 14px}
+  .card .metric-label {gap:8px}
+  .card .metric-val-row {gap:6px}
   .card-info .device-card-body {zoom:1.15}
-  .card .badge,.card .metric-sub,.card .device-kv,#job-details {font-size:14px}
+  .card .badge,.card .device-kv,#job-details {font-size:14px}
+}
+@media (min-width:2200px) and (min-height:1200px) {
+  .axis-stage {zoom:1.8}
+  .switch {zoom:1.5}
+  .control-tile {padding:18px;gap:10px}
+  .card-info .device-card-body {zoom:1.3}
 }
 </style>
 </head>
@@ -1470,7 +1531,8 @@ button.danger.armed {
     <div id="banner" class="banner"><span id="banner-text"></span><button class="banner-close" onclick="showBanner('')" title="Dismiss">&times;</button></div>
 
     <div class="dashboard-tools">
-      <div><b id="connection">Telemetry idle</b><span id="connection-note"></span></div>
+      <div><b id="connection">Telemetry idle</b><span id="connection-note"></span>
+        <span class="diagnostics" hidden><button type="button" aria-label="MQTT" aria-describedby="mqtt-detail">i</button><span id="mqtt-detail" role="tooltip"></span></span></div>
       <button id="language" onclick="switchLanguage()">RU</button>
     </div>
     <div class="grid">
@@ -1484,6 +1546,7 @@ button.danger.armed {
             <div class="ring" id="progress-ring"></div>
             <img id="job-preview" hidden alt="" onerror="this.hidden=true">
             <span class="ring-text" id="progress-text">0%</span>
+            <svg class="ready-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 5 5L20 7"/></svg>
           </div>
           <div class="job-meta">
             <span class="badge" id="job-badge"><span class="dot" id="job-badge-dot"></span><span id="job-badge-text">Idle</span></span>
@@ -1562,7 +1625,7 @@ button.danger.armed {
         </div>
         <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:10px;padding-top:10px;border-top:1px solid var(--border)">
           <span class="metric-sub">Speed mode</span>
-          <div style="display:flex;gap:6px" id="speed-mode-group">
+          <div id="speed-mode-group">
             <button type="button" class="step-btn" data-speed="1" onclick="setSpeedMode(1)">Quiet</button>
             <button type="button" class="step-btn active" data-speed="2" onclick="setSpeedMode(2)">Standard</button>
             <button type="button" class="step-btn" data-speed="3" onclick="setSpeedMode(3)">Sport</button>
@@ -2198,6 +2261,7 @@ function renderMaterials() {
   if (!tray) return;
   const chosen = app.printers.find(p => Number(p.id) === Number(app.selected));
   const hasAce = chosen ? chosen.has_ace !== false : true;
+  q("card-materials").classList.toggle("external", !hasAce);
   q("tab-spool").classList.toggle("locked", hasAce);
   q("tab-ace1").classList.toggle("locked", !hasAce);
   q("tab-spool").classList.toggle("active", !hasAce);
@@ -2206,10 +2270,10 @@ function renderMaterials() {
     const ext = app.externalSpool || { type: "Empty", color: "" };
     const empty = !ext.type || ext.type === "Empty";
     const style = empty ? "" : `style="--spool-color:${esc(ext.color || "#28302A")}"`;
-    tray.innerHTML = `<button class="spool-slot" style="grid-column:1/-1;justify-self:center;min-width:96px" onclick="openMaterialModal(-1)" title="External spool">
+    tray.innerHTML = `<button class="spool-slot" onclick="openMaterialModal(-1)" title="External spool">
       <div class="spool-drum ${empty ? "empty" : ""}" ${style}></div>
       <span class="spool-type">${esc(empty ? t("Empty") : ext.type)}</span>
-      <span class="spool-num" style="width:auto;padding:0 6px;border-radius:999px">${t("Spool")}</span>
+      <span class="external-label">${t("External spool")}</span>
     </button>`;
     q("drying-section").style.display = "none";
     q("ace-temp").textContent = "--";
@@ -2677,10 +2741,12 @@ function renderStatus(s, isMqtt) {
   q("btn-cancel").disabled = !isActiveJob;
   q("progress-ring").style.setProperty("--p", isOnline ? progress : 0);
   q("progress-text").textContent = (isOnline ? progress : 0) + "%";
+  q("progress-ring").parentElement.classList.toggle("ready", isOnline && !progress && ["idle","ready"].includes(lower));
   q("job-state").textContent = t(stateText);
+  q("job-badge").hidden = !isActiveJob && isOnline;
   q("job-badge").className = "badge " + tone;
   q("job-badge-dot").className = "dot " + (tone === "ok" ? "online" : tone === "danger" ? "offline" : tone);
-  q("job-badge-text").textContent = t(isActiveJob ? "Active job" : isOnline ? rawState : "Disconnected");
+  q("job-badge-text").textContent = t(isActiveJob ? "Active job" : "Disconnected");
   q("job-file").textContent = t(isOnline ? (s.file || "No active print") : "Printer is offline");
   const detailParts = [];
   if (isOnline && s.total_layers > 0) {
@@ -2761,12 +2827,16 @@ function plotTemperatures() {
   while (samples.length && samples[0].at < from) samples.shift();
   const max = Math.max(40, ...samples.map(s => Math.ceil(Math.max(s.nozzle||0,s.bed||0)/20)*20));
   const y = value => h-9-value/max*(h-18);
-  ctx.font = "12px system-ui";
+  const range = document.querySelector(".chart-range");
+  const font = getComputedStyle(range);
+  ctx.font = font.fontSize + " " + font.fontFamily;
+  const left = Math.ceil(ctx.measureText("000°").width) + 8;
+  range.style.paddingLeft = left + "px";
   ctx.fillStyle = getComputedStyle(q("connection-note")).color;
   for(let i=0;i<=4;i++){
     const value=i*max/4;
     ctx.fillText(value+"°",0,y(value)+4);
-    ctx.globalAlpha=.22; ctx.fillRect(34,y(value),w-38,1); ctx.globalAlpha=1;
+    ctx.globalAlpha=.22; ctx.fillRect(left,y(value),w-left-4,1); ctx.globalAlpha=1;
   }
   for(const key of ["nozzle","bed"]){
     const label = q("legend-"+key);
@@ -2778,7 +2848,7 @@ function plotTemperatures() {
     ctx.beginPath();
     for(const sample of samples) {
       if(sample[key]==null) {prev=null;continue;}
-      const x=34+(sample.at-from)/600000*(w-40);
+      const x=left+(sample.at-from)/600000*(w-left-6);
       const top=y(sample[key]);
       if(!prev || sample.at-prev.at>20000) ctx.moveTo(x,top);
       else ctx.lineTo(x,top);
@@ -2795,6 +2865,8 @@ function showTransport(){
   const stale = age >= 20000;
   const name = !app.lastAt ? "Checking status" : stale ? "No fresh data" : app.live ? "MQTT live" : "Cloud · HTTPS";
   const printer = app.printers.find(p=>Number(p.id)===app.selected);
+  const detail = q("mqtt-detail");
+  detail.parentElement.hidden = !printer?.online || (app.live && !stale);
   if(!printer || !printer.online){
     q("connection").textContent=t(printer?"Printer is offline":"No printer selected");
     q("connection-note").textContent="";
@@ -2808,7 +2880,8 @@ function showTransport(){
   };
   q("connection-note").textContent = app.live && !stale
     ? (russian ? "Сверка с облаком раз в минуту" : "Cloud sync every minute")
-    : (russian ? "Опрос каждые 5 с" : "Polling every 5 s") + " · MQTT: " + t(reason[app.transport] || "Connecting");
+    : (russian ? "Опрос каждые 5 с" : "Polling every 5 s");
+  detail.textContent = "MQTT: " + t(reason[app.transport] || "Connecting");
   if (stale) {
     q("mqtt-label").textContent = q("info-telemetry").textContent = t(name);
     q("mqtt-dot").className = "dot warn";
@@ -2892,6 +2965,9 @@ orca.onMessage(d => {
 });
 
 let cameraPc=null,cameraCredentials=null,cameraSid=null;
+q("camera-video").addEventListener("playing", () => {
+  if (!q("camera-video").hidden) q("camera-state").textContent = t("Live");
+});
 function toggleCamera(){
   if(cameraPc){stopCamera();return}
   q("camera-state").textContent=t("Connecting");
@@ -2903,7 +2979,7 @@ async function startCamera(credentials,deviceId){
     q("camera-button").classList.add("cam-overlay");
     cameraPc=new RTCPeerConnection({iceServers:[]});
     cameraPc.addTransceiver("video",{direction:"recvonly"});
-    cameraPc.ontrack=e=>{q("camera-video").srcObject=e.streams[0];q("camera-video").hidden=false;q("camera-state").textContent=t("Live");q("camera-button").classList.add("stop");q("camera-button").textContent=q("camera-button").title=t("Stop camera")};
+    cameraPc.ontrack=e=>{q("camera-video").srcObject=e.streams[0];q("camera-video").hidden=false;q("camera-button").classList.add("stop");q("camera-button").textContent=q("camera-button").title=t("Stop camera")};
     const offer=await cameraPc.createOffer(); await cameraPc.setLocalDescription(offer);
     await new Promise(resolve=>{if(cameraPc.iceGatheringState==="complete")resolve();else cameraPc.addEventListener("icegatheringstatechange",()=>{if(cameraPc.iceGatheringState==="complete")resolve()},{once:false})});
     const sdp=cameraPc.localDescription.sdp;
@@ -2912,8 +2988,8 @@ async function startCamera(credentials,deviceId){
   }catch(e){stopCamera();q("camera-state").textContent=String(e)}
 }
 async function finishCamera(answer){
-  try{await cameraPc.setRemoteDescription({type:"answer",sdp:answer});q("camera-state").textContent=t("Connecting")}
-  catch(e){q("camera-state").textContent=String(e);stopCamera()}
+  try{await cameraPc.setRemoteDescription({type:"answer",sdp:answer})}
+  catch(e){stopCamera();q("camera-state").textContent=String(e)}
   finally{cameraCredentials=null}
 }
 function stopCamera(){if(cameraPc&&cameraSid)orca.postMessage({action:"camera_close",device_id:app.selected,session_id:cameraSid});if(cameraPc){cameraPc.close();cameraPc=null}cameraCredentials=null;q("camera-video").srcObject=null;q("camera-video").hidden=true;q("camera-button").classList.remove("stop");q("camera-button").textContent=q("camera-button").title=t("Start camera");q("camera-state").textContent=t("Camera stopped")}
