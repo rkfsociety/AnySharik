@@ -111,3 +111,47 @@ jobs:
               git push origin --delete "$old_tag" || true
             fi
           done < <(git ls-remote --tags origin | awk '{print $2}' | sed 's|refs/tags/||' | grep -v '\^{}$')
+
+  cleanup-runs:
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - name: Keep the latest release build and publication
+        shell: python
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          import json
+          import os
+          import subprocess
+
+          repo = "repos/" + os.environ["GITHUB_REPOSITORY"]
+          current = int(os.environ["GITHUB_RUN_ID"])
+          sha = os.environ["GITHUB_SHA"]
+          tag = os.environ["GITHUB_REF_NAME"]
+
+          def api(*args):
+              return json.loads(subprocess.check_output(["gh", "api", *args]))
+
+          # Snapshot every page before deleting anything, so pagination stays stable.
+          endpoint = repo + "/actions/runs"
+          pages = api("--paginate", "--slurp", endpoint + "?per_page=100")
+          runs = [run for page in pages for run in page["workflow_runs"]]
+          build = ".github/workflows/auto-release.yml"
+          publish = ".github/workflows/publish-orcacloud.yml"
+          builds = [r["id"] for r in runs if r["path"] == build
+                    and r["event"] == "push" and r["head_branch"] == "main"
+                    and r["head_sha"] == sha and r["id"] < current]
+          if not builds or api(repo + "/releases/latest")["tag_name"] != tag:
+              print("Skipping cleanup: no matching build or release superseded.")
+          else:
+              keep = {max(builds), current}
+              for run in runs:
+                  if (run["path"] in {build, publish} and run["status"] == "completed"
+                          and run["id"] < current and run["id"] not in keep):
+                      print("Deleting old run", run["id"], flush=True)
+                      subprocess.run(["gh", "api", "--method", "DELETE",
+                                      f"{endpoint}/{run['id']}"], check=True)
