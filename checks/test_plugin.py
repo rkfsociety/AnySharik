@@ -434,6 +434,11 @@ class PluginTests(unittest.TestCase):
         self.assertIsNone(self.agent._fetch_printer_status(1)[1])
 
     def test_mqtt_and_api_primitives(self):
+        ctx = mqtt._broker_context()
+        self.assertTrue(ctx.check_hostname)
+        self.assertEqual(ctx.verify_mode, ssl.CERT_REQUIRED)
+        self.assertEqual(ctx.minimum_version, ssl.TLSVersion.TLSv1_2)
+        self.assertIn(mqtt._BROKER_KEY, ssl.PEM_cert_to_DER_cert(mqtt._BROKER_CA))
         self.assertEqual(len(mqtt._rsa_encrypt(b"test")), 256)
         headers = api.CloudApi("example")._headers()
         self.assertIn("example", headers.values())
@@ -600,6 +605,23 @@ class PluginTests(unittest.TestCase):
         self.agent._last_mqtt = time.monotonic()
         self.assertTrue(self.agent._transport(self.idle_status())["mqtt"])
 
+    def test_mqtt_partial_reports_keep_job_and_ignore_ack(self):
+        agent = self.agent
+        agent.selected, agent.mqtt, agent._page = 1, Mock(), self.page
+        agent._status_cache[1] = (0, {"device_status": 1, "parameter": {"curr_hotbed_temp": 56},
+                                     "project": {"task_id": 12, "progress": 25, "print_status": 1}})
+        for ack in ({"msgid": "1"}, {"state": "done", "data": None}, {"data": {"camera": True}}):
+            agent._mqtt_state(agent.mqtt, 1, ack)
+        self.assertIsNone(agent._last_mqtt)
+        self.page.post_message.assert_not_called()
+        for report in ({"curr_nozzle_temp": 210}, {"fan_speed_pct": 80}, {"progress": 26}):
+            agent._mqtt_state(agent.mqtt, 1, {"state": "done", "data": report})
+        message = self.page.post_message.call_args.args[0]
+        self.assertTrue(message["mqtt"])
+        status = message["status"]
+        self.assertEqual((status["nozzle"], status["bed"], status["fan_model"]), (210, 56, 80))
+        self.assertEqual((status["state"], status["progress"]), ("Printing", 26))
+
     def test_mqtt_tls_diagnostics(self):
         for cert, error, reason, expected in [
             (False, ssl.SSLError(), "TLSV13_ALERT_CERTIFICATE_REQUIRED", "no_cert"),
@@ -621,7 +643,7 @@ class PluginTests(unittest.TestCase):
                 else:
                     ctx.load_cert_chain.side_effect = error
                 with patch.object(mqtt, "DATA_DIR", root), patch.object(mqtt.socket, "create_connection"), \
-                        patch.object(ssl, "create_default_context", return_value=ctx), \
+                        patch.object(mqtt, "_broker_context", return_value=ctx), \
                         patch.object(client.stop_event, "wait", side_effect=lambda _: client.stop_event.set()):
                     client._run()
                 self.assertEqual(client.state, expected)
@@ -637,7 +659,7 @@ class PluginTests(unittest.TestCase):
             ctx = Mock()
             ctx.wrap_socket.return_value.recv = io.BytesIO(b"\x20\x02\x00\x05").read
             with patch.object(mqtt, "DATA_DIR", Path(folder)), patch.object(mqtt.socket, "create_connection"), \
-                    patch.object(ssl, "create_default_context", return_value=ctx):
+                    patch.object(mqtt, "_broker_context", return_value=ctx):
                 client._run()
             ctx.load_cert_chain.assert_called_once_with(str(cert), keyfile=str(key), password=b"")
             self.assertEqual(client.state, "auth")

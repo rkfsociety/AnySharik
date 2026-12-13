@@ -7,7 +7,7 @@
 # name = "AnySharik"
 # description = "Anycubic Cloud printer control, printing and telemetry"
 # author = "AnySharik"
-# version = "0.3.48"
+# version = "0.3.49"
 # ///
 from __future__ import annotations
 
@@ -40,7 +40,7 @@ from .storage import DATA_DIR, LOGIN_PROFILE_DIR, ROOT, load_state, save_state
 from .page_ui import PAGE
 from .telemetry import (
     _build_anycubic_print_options, _build_orca_push_status, _build_orca_version_msg,
-    _extract_device_info, _hex_to_rgb, _normalize_status, _parse_ams_mapping,
+    _extract_device_info, _hex_to_rgb, _normalize_status, _parse_ams_mapping, _to_number,
 )
 from .gcode import extract_gcode
 
@@ -380,7 +380,7 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
         return "AnySharik printer agent"
 
     def get_agent_info(self):
-        return orca.printer_agent.AgentInfo(AGENT_ID, "AnySharik", "0.3.48", "Anycubic Cloud")
+        return orca.printer_agent.AgentInfo(AGENT_ID, "AnySharik", "0.3.49", "Anycubic Cloud")
 
     def _cb(self, name, fn):
         self.callbacks[name] = fn
@@ -572,6 +572,29 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
         with self._lock:
             if self.mqtt is not client or self.selected != pid or not isinstance(payload, dict):
                 return
+            data = payload.get("data", payload)
+            if not isinstance(data, dict):
+                return
+            # Reports are partial. Acknowledgements and unrelated events must
+            # neither clear the HTTP snapshot nor suppress the next poll.
+            fields = ("curr_nozzle_temp", "curr_hotbed_temp", "target_nozzle_temp",
+                      "target_hotbed_temp", "fan_speed_pct", "aux_fan_speed_pct",
+                      "box_fan_level", "light_status", "print_speed_mode")
+            changes = {k: data[k] for k in fields if _to_number(data.get(k)) is not None}
+            job = {k: data[k] for k in ("progress", "curr_layer", "total_layers", "remain_time")
+                   if _to_number(data.get(k)) is not None}
+            if not changes and not job:
+                return
+            cached = self._status_cache.get(pid)
+            payload = dict(cached[1]) if cached else {}
+            if changes:
+                params = payload.get("parameter")
+                payload["parameter"] = {**params, **changes} if isinstance(params, dict) else changes
+            if job:
+                if isinstance(payload.get("project"), dict):
+                    payload["project"] = {**payload["project"], **job}
+                else:
+                    payload.update(job)
             self._last_mqtt = time.monotonic()
             self._status_cache[pid] = (self._last_mqtt, payload)
             printer = self._find_printer(pid) or {"id": pid}
