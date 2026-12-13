@@ -1,0 +1,486 @@
+"""Small Anycubic Cloud REST client used by the AnySharik Orca plugin."""
+from __future__ import annotations
+
+import base64
+import hashlib
+import logging
+import http.client
+import json
+import ssl
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import uuid
+from pathlib import Path
+
+ROOT = "https://cloud-universe.anycubic.com/p/p/workbench/api"
+APP_ID = "f9b3528877c94d5c9c5af32245db46ef"
+APP_SECRET = "0cf75926606049a3937f56b0373b99fb"
+API_VERSION = "2.0.0.3"
+
+PRINT_ACTIVE_STATES = {1, 4, 5, 6, 7, 9}
+PRINT_ACK_TIMEOUT = 30.0
+PRINT_ACK_POLL_INTERVAL = 1.0
+
+
+class CloudError(RuntimeError):
+    pass
+
+
+class AuthError(CloudError):
+    pass
+
+
+def check_cancel(cancel):
+    if cancel and cancel():
+        raise CloudError("Upload cancelled")
+
+
+def _chunks(path, size, progress, cancel):
+    sent = 0
+    last = 10
+    with path.open("rb") as stream:
+        while sent < size:
+            check_cancel(cancel)
+            chunk = stream.read(min(size - sent, 1024 * 1024))
+            if not chunk:
+                raise CloudError("File truncated during upload")
+            yield chunk
+            sent += len(chunk)
+            percent = 10 + sent * 74 // size
+            if progress and percent != last:
+                progress(percent, "Uploading to Anycubic Cloud")
+                last = percent
+
+
+def _ssl_context():
+    return ssl.create_default_context()
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def project_thumbnail(url):
+    """Fetch only the cloud slice PNG. Never forward account headers or follow redirects."""
+    parsed = urllib.parse.urlsplit(url)
+    if (parsed.scheme != "https" or parsed.netloc != "cloud-slice-prod.s3.us-east-2.amazonaws.com"
+            or not parsed.path.lower().endswith(".png")):
+        return ""
+    opener = urllib.request.build_opener(_NoRedirect)
+    with opener.open(url, timeout=4) as response:
+        limit = 256 * 1024
+        data = response.read(limit + 1)
+        if len(data) > limit or not data.startswith(b"\x89PNG\r\n\x1a\n"):
+            return ""
+        return "data:image/png;base64," + base64.b64encode(data).decode("ascii")
+
+
+def can_move(status):
+    return (isinstance(status, dict)
+            and status.get("model") == "Anycubic Kobra S1"
+            and str(status.get("device_status")) == "1"
+            and str(status.get("is_printing")) == "1"
+            and not status.get("project")
+            and any(isinstance(tool, dict) and tool.get("function_name") == "Moving XYZ-axis"
+                    and tool.get("status") == 1 for tool in status.get("tools") or []))
+
+
+def _job_name(value):
+    name = str(value or "").strip().replace("\\", "/").rsplit("/", 1)[-1].casefold()
+    for suffix in (".gcode.3mf", ".gcode", ".3mf"):
+        if name.endswith(suffix):
+            return name[:-len(suffix)]
+    return name
+
+
+class CloudApi:
+    def __init__(self, token: str = ""):
+        self.token = token.strip()
+
+    def _headers(self):
+        now = str(int(time.time() * 1000))
+        nonce = str(uuid.uuid4())
+        sig = hashlib.md5((APP_ID + now + API_VERSION + APP_SECRET + nonce + APP_ID).encode()).hexdigest().upper()
+        headers = {
+            "User-Agent": f"AnycubicSlicerNext/{API_VERSION}",
+            "Origin": "https://cloud-universe.anycubic.com",
+            "Content-Type": "application/json; charset=UTF-8",
+            "XX-Device-Type": "pcf",
+            "XX-IS-CN": "0",
+            "XX-Nonce": nonce,
+            "XX-Signature": sig,
+            "XX-Timestamp": now,
+            "XX-Version": API_VERSION,
+            "XX-LANGUAGE": "US",
+        }
+        if self.token:
+            headers["XX-Token"] = self.token
+        return headers
+
+    def request(self, method: str, path: str, body=None, query=None):
+        url = ROOT + path
+        if query:
+            url += "?" + urllib.parse.urlencode(query)
+        data = None if body is None else json.dumps(body).encode()
+        req = urllib.request.Request(url, data=data, headers=self._headers(), method=method)
+        try:
+            with urllib.request.urlopen(req, timeout=30, context=_ssl_context()) as response:
+                result = json.loads(response.read().decode("utf-8", "replace"))
+        except urllib.error.HTTPError as exc:
+            if exc.code == 401:
+                raise AuthError("Cloud login expired") from exc
+            raise CloudError(f"Cloud HTTP error {exc.code}") from exc
+        except (OSError, http.client.HTTPException, ValueError) as exc:
+            raise CloudError(f"Cloud request failed: {exc}") from exc
+        if not isinstance(result, dict):
+            raise CloudError("Cloud returned an invalid response")
+        code = result.get("code")
+        if str(code) in ("10001", "401"):
+            raise AuthError("Cloud login expired")
+        if code is not None and str(code) != "1":
+            raise CloudError(str(result.get("msg") or result.get("message") or f"Cloud error {code}"))
+        return result
+
+    def profile(self):
+        return self.request("GET", "/user/profile/userInfo").get("data") or {}
+
+    @classmethod
+    def login_with_oauth_code(cls, code: str):
+        """Exchange the official Anycubic User Center callback code for a Cloud token."""
+        code = code.strip()
+        if not code or len(code) > 2048:
+            raise CloudError("Invalid Anycubic authorization code")
+        client = cls()
+        oauth = client.request("GET", "/v3/public/getoauthToken", query={"code": code}).get("data") or {}
+        access_token = oauth.get("access_token")
+        if not access_token:
+            raise CloudError("Anycubic did not return an access token")
+        result = client.request("POST", "/v3/public/loginWithAccessToken", {
+            "access_token": access_token,
+            "device_type": "web",
+        }).get("data") or {}
+        token = result.get("token")
+        if not token:
+            raise CloudError("Anycubic did not return a Cloud token")
+        user = result.get("user") or {}
+        return token, str(user.get("user_email") or user.get("user_nickname") or "")
+
+    def printers(self):
+        data = self.request("GET", "/work/printer/getPrinters").get("data") or []
+        return [p for p in data if isinstance(p, dict)]
+
+    def status(self, printer_id):
+        return self.request("GET", "/v2/printer/info", query={"id": str(printer_id)}).get("data") or {}
+
+    def project_id(self, printer_id):
+        data = self.status(printer_id)
+        project = data.get("project")
+        if not isinstance(project, dict):
+            return 0
+        for key in ("task_id", "id", "project_id"):
+            try:
+                value = int(project.get(key) or 0)
+            except (TypeError, ValueError):
+                continue
+            if value > 0:
+                return value
+        return 0
+
+    def order(self, order_id, printer_id, project_id=0, settings=None, data=None, ams_info=None):
+        return self.request("POST", "/work/operation/sendOrder", {
+            "order_id": order_id, "printer_id": int(printer_id), "project_id": int(project_id),
+            "data": data, "ams_info": ams_info, "settings": settings,
+        })
+
+    def open_camera(self, printer_id):
+        """Request fresh, single-session Agora credentials for a cloud camera."""
+        result = self.request("POST", "/work/operation/sendOrder", {
+            "order_id": "1001",
+            "printer_id": int(printer_id),
+            "shengwang_rtc_support": True,
+        })
+        data = result.get("data") or {}
+        credentials = data.get("shengwang")
+        required = ("appid", "channel", "rtc_token", "client_uid")
+        if not isinstance(credentials, dict) or any(not credentials.get(key) for key in required):
+            raise CloudError("Camera credentials are unavailable. Close the Anycubic app or slicer and retry.")
+        return credentials
+
+    def _require_idle_printer(self, printer_id):
+        status = self.status(printer_id)
+        if (str(status.get("id")) != str(printer_id)
+                or str(status.get("device_status")) != "1"
+                or str(status.get("is_printing")) not in ("0", "1")
+                or status.get("project")):
+            raise CloudError("Printer must be online and idle to start a print")
+
+    def _wait_for_print(self, printer_id, filename):
+        expected_name = _job_name(filename)
+        deadline = time.monotonic() + PRINT_ACK_TIMEOUT
+        while True:
+            response = self.request("GET", "/work/project/getProjects", query={"page": 1, "limit": 20})
+            jobs = response.get("data") or []
+            matching = []
+            for job in jobs:
+                if not isinstance(job, dict) or str(job.get("printer_id")) != str(printer_id):
+                    continue
+                name = _job_name(job.get("gcode_name") or job.get("name") or "")
+                if name and name != expected_name:
+                    continue
+                matching.append(job)
+            matching.sort(key=lambda job: str(job.get("create_time") or job.get("id") or ""), reverse=True)
+            if matching:
+                job = matching[0]
+                try:
+                    print_status = int(job.get("print_status"))
+                except (TypeError, ValueError):
+                    print_status = -1
+                if print_status == 3:
+                    reason = str(job.get("reason") or "unknown")
+                    if reason == "10537":
+                        raise CloudError("Printer rejected the job: nozzle size mismatch (10537)")
+                    raise CloudError(f"Printer cancelled the job (reason {reason})")
+                if print_status in PRINT_ACTIVE_STATES or print_status == 2:
+                    return job
+
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise CloudError("Cloud accepted the print order, but the printer did not report an active job")
+            time.sleep(min(PRINT_ACK_POLL_INTERVAL, remaining))
+
+    def upload_and_print(self, printer_id, path: Path, start=True, progress=None, task_settings=None, ams_info=None, cancel=None):
+        check_cancel(cancel)
+        size = path.stat().st_size
+        if not size:
+            raise CloudError("Empty G-code")
+        if start:
+            self._require_idle_printer(printer_id)
+        lock = self.request("POST", "/v2/cloud_storage/lockStorageSpace", {
+            "size": size, "name": path.name, "is_temp_file": int(start),
+        }).get("data") or {}
+        lock_id, upload_url = lock.get("id"), lock.get("preSignUrl")
+        if not lock_id or not upload_url:
+            raise CloudError("Cloud did not provide an upload URL")
+        keep_cloud_file = False
+        try:
+            if progress: progress(10, "Uploading to Anycubic Cloud")
+            data = _chunks(path, size, progress, cancel)
+            req = urllib.request.Request(upload_url, data=data, method="PUT", headers={"Content-Length": str(size)})
+            try:
+                with urllib.request.urlopen(req, timeout=180, context=_ssl_context()):
+                    pass
+            except (OSError, http.client.HTTPException) as exc:
+                raise CloudError("G-code upload failed") from exc
+            finally:
+                data.close()
+            check_cancel(cancel)
+            if progress: progress(85, "Registering file")
+            file_data = self.request("POST", "/v2/profile/newUploadFile", {"user_lock_space_id": int(lock_id)}).get("data") or {}
+            file_id = file_data.get("id")
+            if not file_id:
+                raise CloudError("Cloud did not register the uploaded file")
+            keep_cloud_file = not start
+            if start:
+                if progress: progress(95, "Starting print")
+                merged_settings = {"ai_detect": 0, "camera_timelapse": 0}
+                if isinstance(task_settings, dict):
+                    merged_settings.update(task_settings)
+                check_cancel(cancel)
+                self._require_idle_printer(printer_id)
+                self.request("POST", "/work/operation/sendOrder", {
+                    "order_id": 1, "printer_id": int(printer_id), "project_id": 0,
+                    "data": {"filetype": 0, "file_key": "", "file_name": "", "file_id": int(file_id),
+                             "hollow_param": None, "task_settings": merged_settings, "is_delete_file": 0,
+                             "matrix": "", "project_type": 1, "punching_param": None,
+                             "slice_param": None, "slice_size": None, "template_id": 0},
+                    "ams_info": ams_info, "settings": None,
+                })
+                keep_cloud_file = True
+                if progress: progress(97, "Waiting for printer")
+                self._wait_for_print(printer_id, path.name)
+        finally:
+            try:
+                self.request("POST", "/v2/cloud_storage/unlockStorageSpace", {
+                    "id": int(lock_id), "is_delete_cos": 0 if keep_cloud_file else 1,
+                })
+            except CloudError:
+                logging.warning("Cloud storage unlock failed")
+        if progress: progress(100, "Done")
+
+    def move_axis(self, printer_id, axis, distance, current):
+        # Printer orders use a string ID and omit project_id, unlike print jobs.
+        if axis not in ("X", "Y", "Z", "XY") or type(distance) is not int or abs(distance) not in (0, 1, 5, 15, 50):
+            raise CloudError("Invalid axis command")
+        if axis == "XY" and distance:
+            raise CloudError("Invalid axis command")
+        status = self.status(printer_id)
+        if not current() or not can_move(status) or str(status.get("id")) != str(printer_id):
+            raise CloudError("Axis control requires an idle, connected Kobra S1")
+        response = self.request("POST", "/work/operation/sendOrder", {
+            "order_id": "201", "printer_id": int(printer_id),
+            "data": {"axis": ("X", "Y", "Z", "XY").index(axis) + 1,
+                     "move_type": 2 if distance == 0 else int(distance > 0),
+                     "distance": abs(distance)},
+        })
+        if response.get("data") is None:
+            raise CloudError("Motion was not acknowledged. Check the printer.")
+        return response
+
+    def control(self, printer_id, action):
+        if action in ("cancel", "stop"):
+            return self.cancel_print(printer_id)
+        ids = {"pause": 2, "resume": 3}
+        if action not in ids:
+            raise CloudError("Unsupported printer action")
+        project_id = self.project_id(printer_id)
+        if not project_id:
+            raise CloudError("There is no active print to control")
+        return self.order(ids[action], printer_id, project_id)
+
+    def cancel_print(self, printer_id):
+        status = self.status(printer_id)
+        project = status.get("project") if isinstance(status.get("project"), dict) else {}
+        if str(status.get("device_status")) != "1":
+            raise CloudError("Printer is offline; cancellation was not sent")
+        if status.get("id") is not None and str(status.get("id")) != str(printer_id):
+            raise CloudError("Cloud returned a different printer; cancellation was not sent")
+        try:
+            task_id = int(project.get("task_id") or project.get("id") or project.get("project_id") or 0)
+        except (TypeError, ValueError):
+            task_id = 0
+        if not task_id:
+            raise CloudError("There is no active print to cancel")
+        try:
+            print_status = int(project.get("print_status"))
+        except (TypeError, ValueError):
+            print_status = None
+        if (print_status is not None and print_status not in PRINT_ACTIVE_STATES
+                or print_status is None and str(status.get("is_printing")) in ("0", "1")):
+            raise CloudError("There is no active print to cancel")
+
+        self.order(4, printer_id, task_id)
+        deadline = time.monotonic() + 20.0
+        while True:
+            result = self.request("GET", "/work/project/getProjects", query={"page": 1, "limit": 20})
+            jobs = result.get("data") or []
+            job = next((item for item in jobs if isinstance(item, dict)
+                        and str(item.get("printer_id")) == str(printer_id)
+                        and str(item.get("id")) == str(task_id)), None)
+            if job:
+                try:
+                    state = int(job.get("print_status"))
+                except (TypeError, ValueError):
+                    state = -1
+                if state == 3:
+                    return job
+                if state == 2:
+                    raise CloudError("The print finished before cancellation was confirmed")
+
+            latest = self.status(printer_id)
+            latest_project = latest.get("project") if isinstance(latest.get("project"), dict) else {}
+            try:
+                latest_task_id = int(latest_project.get("task_id") or latest_project.get("id")
+                                     or latest_project.get("project_id") or 0)
+            except (TypeError, ValueError):
+                latest_task_id = 0
+            if latest_task_id == task_id:
+                try:
+                    latest_state = int(latest_project.get("print_status"))
+                except (TypeError, ValueError):
+                    latest_state = -1
+                if latest_state == 3:
+                    return latest_project
+                if latest_state == 2:
+                    raise CloudError("The print finished before cancellation was confirmed")
+
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise CloudError("Cloud accepted cancellation, but the printer still reports the active job")
+            time.sleep(min(1.0, remaining))
+
+    def set_drying(self, printer_id, on: bool, target_temp: int = 55, duration_min: int = 480, box_id: int = 0):
+        temp = max(25, min(60, int(target_temp)))
+        duration = max(30, min(1440, int(duration_min))) if on else 0
+        payload = {
+            "multi_color_box": [{
+                "id": int(box_id),
+                "drying_status": {
+                    "status": 1 if on else 0,
+                    "target_temp": temp,
+                    "duration": duration,
+                    "remain_time": None,
+                },
+            }],
+        }
+        return self.order(1207, printer_id, 0, data=payload)
+
+    def set_print_settings(self, printer_id, settings: dict):
+        allowed = (
+            "target_nozzle_temp",
+            "target_hotbed_temp",
+            "fan_speed_pct",
+            "aux_fan_speed_pct",
+            "box_fan_level",
+            "print_speed_mode",
+        )
+        clean = {k: int(v) for k, v in (settings or {}).items() if k in allowed and v is not None}
+        if not clean:
+            raise CloudError("No supported print settings specified")
+        pid = self.project_id(printer_id)
+        if not pid:
+            raise CloudError("Cloud API allows changing temperatures and fans only during an active print")
+        return self.order(6, printer_id, pid, data={"settings": clean})
+
+    def set_light(self, printer_id, on: bool, light_type: int = 1):
+        pid = self.project_id(printer_id)
+        payload = {
+            "type": int(light_type),
+            "status": 1 if on else 0,
+            "brightness": 100 if on else 0,
+        }
+        return self.order(1233, printer_id, pid, data=payload)
+
+    def set_ace_slot(self, printer_id, slot_index: int, material_type: str, color_rgb: list[int], box_id: int = 0):
+        idx = int(slot_index)
+        if idx < 0 or idx > 3:
+            raise CloudError("Invalid ACE Pro slot index")
+        rgb = [max(0, min(255, int(c))) for c in (color_rgb or [255, 255, 255])[:3]]
+        while len(rgb) < 3:
+            rgb.append(255)
+        payload = {
+            "multi_color_box": [{
+                "id": int(box_id),
+                "slots": [{
+                    "index": idx,
+                    "type": str(material_type or "PLA"),
+                    "color": rgb,
+                }],
+            }],
+        }
+        return self.order(1211, printer_id, 0, data=payload)
+
+    def feed_filament(self, printer_id, action: str, slot_index: int = 0, box_id: int = 0):
+        act = str(action or "").strip().lower()
+        if act == "feed":
+            feed_type = 1
+            idx = int(slot_index)
+            if idx < 0 or idx > 3:
+                raise CloudError("Select an ACE Pro slot (1-4) to feed")
+        elif act == "retract":
+            feed_type = 2
+            idx = -1
+        else:
+            raise CloudError("Unsupported filament action")
+        payload = {
+            "multi_color_box": [{
+                "id": int(box_id),
+                "feed_status": {
+                    "slot_index": idx,
+                    "type": feed_type,
+                },
+            }],
+        }
+        return self.order(1208, printer_id, 0, data=payload)

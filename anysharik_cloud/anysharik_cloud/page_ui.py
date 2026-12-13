@@ -1,0 +1,2898 @@
+PAGE = r"""<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root {
+  color-scheme: dark;
+  --bg: var(--orca-bg, #141517);
+  --fg: var(--orca-fg, #e9edf2);
+  --muted: var(--orca-muted, #8e96a3);
+  --accent: var(--orca-accent, #1677ff);
+  --accent-fg: var(--orca-accent-fg, #ffffff);
+  --border: var(--orca-border, rgba(255, 255, 255, 0.08));
+  --font: var(--orca-font, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif);
+  --surface: color-mix(in srgb, var(--bg) 93%, #ffffff);
+  --surface-2: color-mix(in srgb, var(--bg) 86%, #ffffff);
+  --accent-soft: color-mix(in srgb, var(--accent) 14%, transparent);
+  --ok: #26b864;
+  --warn: #e0912c;
+  --danger: #e05252;
+  --danger-soft: color-mix(in srgb, #e05252 15%, transparent);
+}
+* {
+  box-sizing: border-box;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.18) transparent;
+}
+*::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+*::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.18);
+  border-radius: 999px;
+}
+*::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.3);
+}
+html, body {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+  font: 13px/1.45 var(--font);
+}
+button, input {
+  font: inherit;
+  color: inherit;
+}
+button {
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  border-radius: 7px;
+  padding: 7px 12px;
+  cursor: pointer;
+  transition: border-color .15s ease, background-color .15s ease, opacity .15s ease;
+}
+button:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+button:disabled {
+  opacity: .45;
+  cursor: default;
+}
+button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-fg);
+  font-weight: 600;
+}
+button.primary:hover:not(:disabled) {
+  filter: brightness(1.08);
+  background: var(--accent);
+}
+button.danger {
+  color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 40%, var(--border));
+}
+button.danger:hover:not(:disabled) {
+  background: var(--danger-soft);
+  border-color: var(--danger);
+}
+button.danger.armed {
+  background: var(--danger);
+  border-color: var(--danger);
+  color: #fff;
+  font-weight: 600;
+}
+
+.layout {
+  display: grid;
+  grid-template-columns: 268px minmax(0, 1fr);
+  min-height: 100vh;
+}
+.sidebar {
+  border-right: 1px solid var(--border);
+  background: var(--surface);
+  padding: 18px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.brand {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 2px 4px 12px;
+  border-bottom: 1px solid var(--border);
+}
+.brand-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.brand-mark {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: var(--accent);
+  color: var(--accent-fg);
+  display: grid;
+  place-items: center;
+  font-weight: 700;
+  font-size: 14px;
+  box-shadow: 0 2px 8px color-mix(in srgb, var(--accent) 30%, transparent);
+}
+.brand-name {
+  font-weight: 700;
+  font-size: 14px;
+  letter-spacing: -.01em;
+}
+.brand-sub {
+  font-size: 11px;
+  color: var(--muted);
+}
+.icon-btn {
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  display: inline-grid;
+  place-items: center;
+  border-radius: 7px;
+  background: var(--surface-2);
+}
+.section-label {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: .07em;
+  color: var(--muted);
+  padding: 2px 6px 0;
+}
+.printer-list {
+  display: grid;
+  gap: 6px;
+  overflow-y: auto;
+}
+.printer-item {
+  width: 100%;
+  text-align: left;
+  padding: 10px 11px;
+  border-radius: 8px;
+  background: transparent;
+  border: 1px solid transparent;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.printer-item:hover {
+  background: var(--surface-2);
+  border-color: var(--border);
+}
+.printer-item.selected {
+  background: color-mix(in srgb, var(--accent) 12%, var(--surface-2));
+  border-color: var(--accent);
+}
+.printer-item.selected.is-offline {
+  background: color-mix(in srgb, var(--danger) 10%, var(--surface-2));
+  border-color: color-mix(in srgb, var(--danger) 55%, var(--border));
+}
+.printer-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.printer-icon {
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  flex: none;
+}
+.printer-item.selected .printer-icon {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+}
+.printer-meta {
+  min-width: 0;
+}
+.printer-name {
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.printer-model {
+  font-size: 11px;
+  color: var(--muted);
+  margin-top: 2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--fg);
+}
+.badge.ok {
+  border-color: color-mix(in srgb, var(--ok) 45%, var(--border));
+  color: var(--ok);
+}
+.badge.warn {
+  border-color: color-mix(in srgb, var(--warn) 45%, var(--border));
+  color: var(--warn);
+}
+.badge.danger {
+  border-color: color-mix(in srgb, var(--danger) 55%, var(--border));
+  background: var(--danger-soft);
+  color: #ff8a8a;
+}
+.dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--muted);
+  flex: none;
+}
+.dot.online { background: var(--ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 20%, transparent); }
+.dot.warn { background: var(--warn); }
+.dot.offline { background: var(--danger); }
+
+.sidebar-foot {
+  margin-top: auto;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+  display: grid;
+  gap: 8px;
+}
+.account-btn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 10px;
+  text-align: left;
+}
+.account-email {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+}
+
+.main {
+  padding: 24px 28px;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--border);
+}
+.title-wrap h1 {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -.015em;
+}
+.subtitle {
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 12px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.top-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.btn-inline {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.banner {
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  transform: translateX(-50%);
+  z-index: 1500;
+  display: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: max-content;
+  max-width: min(520px, calc(100vw - 32px));
+  padding: 10px 15px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--surface) 96%, #ffffff);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, .48);
+  font-size: 12px;
+}
+.banner.visible { display: flex; }
+.banner.error {
+  border-color: color-mix(in srgb, var(--danger) 55%, var(--border));
+  background: color-mix(in srgb, var(--danger) 18%, var(--surface));
+  color: var(--fg);
+}
+.banner.ok {
+  border-color: color-mix(in srgb, var(--ok) 45%, var(--border));
+  background: color-mix(in srgb, var(--ok) 14%, var(--surface));
+}
+.banner-close {
+  border: 0;
+  background: transparent;
+  padding: 2px 6px;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1;
+}
+.banner-close:hover:not(:disabled) {
+  background: transparent;
+  color: var(--fg);
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+  align-items: stretch;
+}
+.card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 18px 20px;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow: hidden;
+}
+.card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+.card-title {
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: .01em;
+}
+.card-job, .card-temps, .card-info { grid-column: span 1; }
+
+.job-body {
+  display: flex;
+  align-items: center;
+  gap: 22px;
+  margin-bottom: 18px;
+  flex: 1;
+}
+.ring-wrap {
+  position: relative;
+  width: 96px;
+  height: 96px;
+  flex: none;
+  display: grid;
+  place-items: center;
+}
+.ring {
+  width: 96px;
+  height: 96px;
+  border-radius: 50%;
+  background: conic-gradient(var(--accent) calc(var(--p, 0) * 1%), color-mix(in srgb, var(--border) 75%, transparent) 0);
+  display: grid;
+  place-items: center;
+}
+.ring::after {
+  content: "";
+  width: 76px;
+  height: 76px;
+  border-radius: 50%;
+  background: var(--surface);
+}
+.ring-text {
+  position: absolute;
+  font-size: 18px;
+  font-weight: 700;
+}
+#job-preview {
+  position: absolute;
+  top: 11%;
+  width: 73%;
+  height: 55%;
+  object-fit: cover;
+  border-radius: 50%;
+}
+#job-preview:not([hidden]) + .ring-text {
+  top: 63%;
+  font-size: clamp(13px, 0.95vw, 20px);
+}
+.job-meta {
+  min-width: 0;
+  flex: 1;
+  display: grid;
+  gap: 7px;
+  justify-items: start;
+}
+.job-state {
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 1.2;
+}
+.job-file {
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+  font-size: 12px;
+}
+.controls {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.controls button {
+  min-width: 0;
+  padding: 8px 10px;
+  font-weight: 500;
+}
+
+.temp-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  flex: 1;
+}
+.metric-box {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 8px;
+}
+.metric-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.metric-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.metric-label svg {
+  flex: none;
+}
+.card.is-offline .ace-tray {
+  opacity: .55;
+}
+.metric-val-row {
+  display: flex;
+  align-items: baseline;
+  gap: 3px;
+  flex-wrap: nowrap;
+  min-width: 0;
+}
+.metric-val {
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: -.02em;
+  white-space: nowrap;
+}
+.metric-sub {
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.temp-bar {
+  height: 4px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--border) 60%, transparent);
+  overflow: hidden;
+}
+.temp-bar > span {
+  display: block;
+  height: 100%;
+  width: 0%;
+  border-radius: 999px;
+  background: var(--accent);
+  transition: width .25s ease;
+}
+
+.device-card-body {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex: 1;
+  min-width: 0;
+}
+.device-preview {
+  width: 82px;
+  height: 92px;
+  background: transparent;
+  border: 0;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  flex: none;
+}
+.device-details {
+  min-width: 0;
+  flex: 1;
+  display: grid;
+  gap: 8px;
+}
+.device-title-row {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+  min-width: 0;
+}
+.device-title-row .badge {
+  border-radius: 5px;
+  border: 0;
+  padding: 2px 8px;
+}
+.device-title-row .badge .dot {
+  display: none;
+}
+.device-name {
+  font-size: 15px;
+  font-weight: 700;
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.device-kv {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 4px 14px;
+  align-items: center;
+  min-width: 0;
+  font-size: 12px;
+}
+.device-kv .k {
+  color: var(--muted);
+  white-space: nowrap;
+}
+.device-kv .v {
+  font-weight: 600;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.card-info {
+  position: relative;
+  overflow: visible;
+}
+.more-btn {
+  border: 0;
+  background: transparent;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: 6px;
+  color: var(--muted);
+  display: inline-grid;
+  place-items: center;
+}
+.more-btn:hover:not(:disabled) {
+  border: 0;
+  background: var(--surface-2);
+  color: var(--fg);
+}
+.device-menu {
+  position: absolute;
+  top: 44px;
+  right: 16px;
+  min-width: 176px;
+  background: color-mix(in srgb, var(--surface) 96%, #ffffff);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 6px;
+  box-shadow: 0 12px 28px rgba(0, 0, 0, .45);
+  display: none;
+  z-index: 30;
+}
+.device-menu.open {
+  display: grid;
+  gap: 2px;
+}
+.device-menu button {
+  width: 100%;
+  text-align: left;
+  border: 0;
+  background: transparent;
+  padding: 7px 10px;
+  border-radius: 7px;
+  font-size: 12px;
+}
+.device-menu button:hover:not(:disabled) {
+  background: var(--surface-2);
+}
+.device-menu hr {
+  border: 0;
+  border-top: 1px solid var(--border);
+  margin: 4px 2px;
+}
+.device-dots {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin-top: 8px;
+}
+.device-dot-btn {
+  width: 6px;
+  height: 6px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--border);
+}
+.device-dot-btn.active {
+  background: var(--fg);
+}
+.device-slide-nav {
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border-radius: 50%;
+  border: 0;
+  background: var(--surface-2);
+  color: var(--muted);
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+}
+.copy-btn {
+  border: 0;
+  background: transparent;
+  padding: 2px 4px;
+  color: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  vertical-align: middle;
+}
+.copy-btn:hover:not(:disabled) {
+  border: 0;
+  background: var(--surface-2);
+  color: var(--fg);
+}
+.modal.wide {
+  max-width: 680px;
+}
+.modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 14px;
+}
+.modal-head h2 {
+  margin: 0;
+}
+.details-grid {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
+}
+.details-stats {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 12px 14px;
+  display: grid;
+  gap: 8px;
+  font-size: 12px;
+}
+.details-stats .stat-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+.details-stats .k { color: var(--muted); }
+.details-stats .v { font-weight: 600; }
+.details-kv {
+  display: grid;
+  grid-template-columns: 120px minmax(0, 1fr);
+  gap: 12px 14px;
+  align-items: center;
+  font-size: 13px;
+}
+.details-kv .k { color: var(--muted); }
+.details-kv .v { font-weight: 600; word-break: break-all; }
+.fw-card {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 14px 16px;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-bottom: 12px;
+}
+@media (max-width: 680px) {
+  .details-grid { grid-template-columns: 1fr; }
+}
+
+.empty-box {
+  border: 1px dashed var(--border);
+  border-radius: 8px;
+  padding: 20px 12px;
+  text-align: center;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.55);
+  display: none;
+  place-items: center;
+  padding: 16px;
+  z-index: 20;
+}
+.modal-backdrop.open { display: grid; }
+.modal {
+  width: 100%;
+  max-width: 400px;
+  max-height: calc(100vh - 32px);
+  overflow-y: auto;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 18px 20px;
+}
+.modal h2 {
+  margin: 0 0 6px;
+  font-size: 16px;
+}
+.modal p {
+  margin: 0 0 14px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.field {
+  display: grid;
+  gap: 5px;
+  margin-bottom: 12px;
+}
+.field label {
+  font-size: 12px;
+  color: var(--muted);
+}
+.field input {
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  outline: none;
+}
+.field input:focus {
+  border-color: var(--accent);
+}
+.modal-actions {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin-top: 14px;
+}
+.modal-right {
+  display: flex;
+  gap: 8px;
+}
+
+@media (max-width: 1180px) {
+  .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .card-info { grid-column: span 1; }
+}
+@media (max-width: 860px) {
+  .layout { grid-template-columns: 1fr; }
+  .sidebar { border-right: 0; border-bottom: 1px solid var(--border); }
+  .grid { grid-template-columns: 1fr; }
+  .card-job, .card-temps, .card-info { grid-column: span 1; }
+}
+.wb-tabs {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border);
+}
+.wb-tab {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--fg);
+  padding: 4px 2px;
+  border-bottom: 2px solid var(--accent);
+}
+.printer-status-tag {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ok);
+  white-space: nowrap;
+}
+.printer-status-tag.offline { color: var(--danger); }
+.main {
+  padding: 16px 20px;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.control-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  flex: 1;
+}
+.control-tile {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 9px 10px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+  cursor: pointer;
+}
+.control-tile:hover {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+}
+.inline-val {
+  cursor: text;
+  border-radius: 5px;
+  padding: 1px 3px;
+  margin: -1px -3px;
+}
+.inline-val:hover {
+  background: rgba(255, 255, 255, 0.06);
+}
+.inline-num-input {
+  width: 64px;
+  padding: 2px 6px;
+  border-radius: 5px;
+  border: 1px solid var(--accent);
+  background: var(--bg);
+  color: var(--fg);
+  font-size: 14px;
+  font-weight: 700;
+  outline: none;
+}
+.ctrl-modal-grid {
+  display: grid;
+  grid-template-columns: 180px minmax(0, 1fr);
+  gap: 20px;
+  align-items: center;
+}
+.ctrl-rows {
+  display: grid;
+  gap: 10px;
+}
+.ctrl-row {
+  display: grid;
+  grid-template-columns: 120px minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+}
+.ctrl-input-wrap {
+  display: flex;
+  align-items: center;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  overflow: hidden;
+}
+.ctrl-input-wrap:focus-within {
+  border-color: var(--accent);
+}
+.ctrl-input-wrap input {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  padding: 7px 10px;
+  outline: none;
+  min-width: 0;
+}
+.ctrl-hint {
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+  padding-right: 8px;
+}
+.ctrl-unit {
+  padding: 7px 10px;
+  background: rgba(255, 255, 255, 0.04);
+  border-left: 1px solid var(--border);
+  font-size: 12px;
+  color: var(--muted);
+}
+@media (max-width: 680px) {
+  .ctrl-modal-grid { grid-template-columns: 1fr; }
+}
+.control-tile .metric-val { font-size: 15px; }
+.control-tile .metric-sub { font-size: 11px; }
+.seg-tabs {
+  display: flex;
+  gap: 6px;
+  padding-left: 10px;
+}
+.seg-tab {
+  border: 0;
+  background: transparent;
+  padding: 7px 14px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  border-radius: 8px 8px 0 0;
+}
+.seg-tab.active {
+  color: var(--fg);
+  background: var(--surface-2);
+}
+.seg-tab.locked {
+  opacity: .55;
+  cursor: not-allowed;
+}
+.ace-tray {
+  background: var(--surface-2);
+  border: 0;
+  border-radius: 10px;
+  padding: 16px 12px 12px;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.spool-slot {
+  border: 0;
+  background: transparent;
+  padding: 4px 2px;
+  border-radius: 8px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 7px;
+}
+.spool-slot:hover:not(:disabled) {
+  background: rgba(255,255,255,0.04);
+}
+.spool-drum {
+  width: 44px;
+  height: 58px;
+  border-radius: 8px;
+  background:
+    linear-gradient(90deg, rgba(130,136,146,.85) 0 18%, transparent 18% 82%, rgba(130,136,146,.85) 82% 100%),
+    linear-gradient(180deg, rgba(255,255,255,.16), rgba(0,0,0,.22)),
+    var(--spool-color, #2f3532);
+  border: 1px solid rgba(255,255,255,0.12);
+}
+.spool-drum.empty {
+  background:
+    linear-gradient(90deg, rgba(120,126,136,.6) 0 18%, transparent 18% 82%, rgba(120,126,136,.6) 82% 100%),
+    linear-gradient(180deg, transparent 0 28%, rgba(160,166,176,.35) 28% 72%, transparent 72% 100%);
+  border-color: transparent;
+  opacity: .55;
+}
+.spool-type {
+  font-size: 11px;
+  color: var(--fg);
+}
+.spool-num {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: rgba(255,255,255,0.06);
+  font-size: 10px;
+  color: var(--muted);
+  display: grid;
+  place-items: center;
+}
+.drying-sep {
+  border-top: 1px dashed var(--border);
+  padding-top: 10px;
+  display: grid;
+  gap: 8px;
+}
+.drying-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  color: var(--fg);
+}
+.dry-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.dry-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(224, 145, 44, 0.16);
+  color: #f09537;
+  font-size: 11px;
+  font-weight: 600;
+}
+.switch {
+  width: 36px;
+  height: 20px;
+  border-radius: 999px;
+  border: 0;
+  padding: 2px;
+  background: rgba(255,255,255,0.16);
+  display: inline-flex;
+  align-items: center;
+  transition: background-color .15s ease;
+}
+.switch.on {
+  background: var(--accent);
+}
+.switch-knob {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #fff;
+  transition: transform .15s ease;
+}
+.switch.on .switch-knob {
+  transform: translateX(16px);
+}
+.dry-summary {
+  width: 100%;
+  border: 0;
+  background: var(--surface-2);
+  border-radius: 8px;
+  padding: 9px 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  text-align: left;
+  font-size: 12px;
+}
+.mat-modal-grid {
+  display: grid;
+  grid-template-columns: 180px minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
+}
+.swatch-grid {
+  display: grid;
+  grid-template-columns: repeat(7, 28px);
+  gap: 10px;
+  margin-top: 10px;
+}
+.swatch {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  padding: 0;
+  border: 2px solid rgba(255,255,255,0.18);
+}
+.swatch.active {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--bg);
+}
+.preset-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 10px 0 14px;
+}
+.preset-chip {
+  border: 0;
+  border-radius: 999px;
+  padding: 6px 14px;
+  font-size: 12px;
+  background: var(--surface-2);
+  color: var(--muted);
+}
+.preset-chip.active {
+  background: color-mix(in srgb, var(--accent) 22%, var(--surface-2));
+  color: #5ca2ff;
+  font-weight: 600;
+}
+@media (max-width: 680px) {
+  .mat-modal-grid { grid-template-columns: 1fr; }
+}
+.select-wrap {
+  position: relative;
+}
+.select-trigger {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 11px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--fg);
+  text-align: left;
+}
+.select-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  right: 0;
+  max-height: 220px;
+  overflow-y: auto;
+  background: color-mix(in srgb, var(--surface) 97%, #ffffff);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 5px;
+  box-shadow: 0 12px 28px rgba(0, 0, 0, .5);
+  display: none;
+  z-index: 40;
+}
+.select-menu.open {
+  display: grid;
+  gap: 2px;
+}
+.select-opt {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  padding: 7px 10px;
+  border-radius: 6px;
+  text-align: left;
+  font-size: 12px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.select-opt:hover:not(:disabled) {
+  background: var(--surface-2);
+}
+.select-opt.active {
+  background: var(--surface-2);
+  font-weight: 600;
+}
+.step-switch {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  background: var(--surface-2);
+  border-radius: 999px;
+  padding: 3px;
+  margin-bottom: 14px;
+}
+.step-btn {
+  border: 0;
+  background: transparent;
+  border-radius: 999px;
+  padding: 5px 8px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.step-btn.active {
+  background: var(--accent);
+  color: var(--accent-fg);
+  font-weight: 600;
+}
+.axis-stage {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex: 1;
+}
+.axis-col {
+  display: grid;
+  gap: 10px;
+}
+.axis-circle-btn {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  padding: 0;
+  display: grid;
+  place-items: center;
+}
+.dpad {
+  position: relative;
+  width: 112px;
+  height: 112px;
+  border-radius: 50%;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  display: grid;
+  place-items: center;
+}
+.dpad-btn {
+  position: absolute;
+  border: 0;
+  background: transparent;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+  display: grid;
+  place-items: center;
+}
+.dpad-n { top: 6px; left: 50%; transform: translateX(-50%); }
+.dpad-s { bottom: 6px; left: 50%; transform: translateX(-50%); }
+.dpad-w { left: 6px; top: 50%; transform: translateY(-50%); }
+.dpad-e { right: 6px; top: 50%; transform: translateY(-50%); }
+.dpad-home {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  padding: 0;
+  background: var(--surface);
+  display: grid;
+  place-items: center;
+}
+.z-rail {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  padding: 4px;
+  display: grid;
+  gap: 4px;
+}
+.z-rail button {
+  width: 46px;
+  height: 30px;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  border-radius: 50%;
+  font-size: 11px;
+  font-weight: 600;
+}
+.axis-hint {
+  margin-top: 10px;
+  font-size: 11px;
+  color: var(--muted);
+  line-height: 1.4;
+}
+.dashboard-tools,#card-camera,.legend,.chart-range {display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.dashboard-tools > div {flex:1;min-width:190px}
+#connection-note {display:block;color:var(--muted);margin-top:4px}
+#card-camera {flex-direction:row;font-size:13px;padding:14px 20px}
+#card-camera span {flex:1;min-width:200px;color:var(--muted)}
+#card-camera {display:flex;flex-direction:column;align-items:stretch;gap:12px}
+.camera-head {display:flex;align-items:center;gap:10px;min-width:0}
+.camera-head .card-title {font-size:15px}
+.camera-stage {position:relative;width:100%;aspect-ratio:4/3;min-height:220px;background:#050607;border-radius:10px;overflow:hidden}
+#camera-video {display:block;width:100%;height:100%;object-fit:contain;background:#050607}
+#camera-video[hidden] {display:none}
+#camera-button.cam-overlay {position:absolute;left:16px;bottom:16px;z-index:2;width:42px;height:42px;padding:0;border-radius:50%;background:#0878ff;color:#fff;font-size:0;box-shadow:0 2px 12px #0008}
+#camera-button.cam-overlay.stop {background:#ff4747}
+#camera-button.cam-overlay::after {content:"▶";font-size:14px}
+#camera-button.cam-overlay.stop::after {content:"■";font-size:13px}
+.camera-fullscreen {position:absolute;right:16px;bottom:16px;z-index:2;width:42px;height:42px;padding:0;border-radius:50%;background:#282b30;color:#fff}
+.temperature-history {gap:8px}
+.chart-range {justify-content:space-between;padding-left:32px;font-size:11px;color:var(--muted)}
+#plot {width:100%;height:120px;margin:8px 0}
+.legend {font-size:12px}
+#legend-nozzle {color:#ffab69}
+#legend-bed {color:#52c7e0}
+#card-axis .axis-stage {display:flex;justify-content:space-around;flex:1;align-items:center}
+#card-axis .step-switch {display:flex}
+#card-axis .step-btn {flex:1}
+#card-axis button:disabled {opacity:.45;cursor:not-allowed}
+#card-materials .ace-tray {flex:1;align-items:center}
+#card-materials .spool-slot {min-width:0}
+#card-axis .axis-hint {line-height:1.4}
+.card-title,.control-tile .metric-label {white-space:normal}
+@media (min-width:1181px) and (max-width:1390px) {
+  .layout {grid-template-columns:228px minmax(0,1fr)}
+  .card {padding:14px}
+  .job-body {gap:12px}
+}
+@media (min-width:1500px) {
+  .main {padding:24px;gap:18px}
+  .grid {gap:18px;grid-template-rows:minmax(clamp(280px,32vh,480px),auto) minmax(clamp(290px,34vh,500px),auto)}
+  .card {padding:clamp(18px,1.25vw,32px)}
+  .card .card-title,.dashboard-tools b {font-size:clamp(16px,1vw,23px)}
+  .card .metric-label,.card .pill,.card .axis-hint,.legend,.card .step-btn,.card .job-file,
+  .card .spool-type,.card .seg-tab,.card .btn-inline,.card #last-update,#connection-note,#card-camera {
+    font-size:clamp(13px,.72vw,17px)
+  }
+  .card .metric-val,.ring-text {font-size:clamp(19px,1.25vw,32px)}
+  .card .job-state {font-size:clamp(24px,1.5vw,38px)}
+  .control-tile {padding:16px}
+  .ring-wrap,.ring {width:clamp(112px,7vw,180px);height:clamp(112px,7vw,180px)}
+  .ring:after {width:80%;height:80%}
+  .job-body {gap:clamp(20px,2vw,50px)}
+}
+@media (min-width:1900px) and (min-height:1000px) {
+  .layout {grid-template-columns:320px minmax(0,1fr)}
+  .main {padding:32px;gap:24px}
+  .grid {gap:24px;grid-template-rows:minmax(36vh,auto) minmax(37vh,auto)}
+  .sidebar .printer-name,.sidebar .wb-tab {font-size:17px}
+  .sidebar .printer-model,.sidebar .pill {font-size:14px}
+  .sidebar .printer-item {padding:20px 12px}
+  .axis-stage,.spool-drum {zoom:1.4}
+  .card-info .device-card-body {zoom:1.35}
+  .card .badge,.card .metric-sub,.card .device-kv,.card .job-details {font-size:14px}
+}
+</style>
+</head>
+<body>
+<div class="layout">
+  <aside class="sidebar">
+    <div class="wb-tabs">
+      <span class="wb-tab">Cloud Printers</span>
+      <button class="icon-btn" onclick="refreshPrinters()" title="Refresh printers">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
+      </button>
+    </div>
+
+    <div id="printer-list" class="printer-list">
+      <div class="empty-box">Connect your account to load printers.</div>
+    </div>
+
+    <div class="sidebar-foot">
+      <button class="account-btn" onclick="openAccountModal()">
+        <span class="pill"><span class="dot offline" id="auth-dot"></span><span class="account-email" id="auth-label">Not connected</span></span>
+        <span style="color:var(--muted)">&#9881;</span>
+      </button>
+    </div>
+  </aside>
+
+  <main class="main">
+    <div id="banner" class="banner"><span id="banner-text"></span><button class="banner-close" onclick="showBanner('')" title="Dismiss">&times;</button></div>
+
+    <div class="dashboard-tools">
+      <div><b id="connection">Telemetry idle</b><span id="connection-note"></span></div>
+      <button id="language" onclick="switchLanguage()">RU</button>
+    </div>
+    <div class="grid">
+      <section class="card card-job">
+        <div class="card-head">
+          <span class="card-title" id="printer-title">No printer selected</span>
+          <span class="pill" id="mqtt-pill"><span class="dot" id="mqtt-dot"></span><span id="mqtt-label">Telemetry idle</span></span>
+        </div>
+        <div class="job-body">
+          <div class="ring-wrap">
+            <div class="ring" id="progress-ring"></div>
+            <img id="job-preview" hidden alt="" onerror="this.hidden=true">
+            <span class="ring-text" id="progress-text">0%</span>
+          </div>
+          <div class="job-meta">
+            <span class="badge" id="job-badge"><span class="dot" id="job-badge-dot"></span><span id="job-badge-text">Idle</span></span>
+            <div class="job-state" id="job-state">Idle</div>
+            <div class="job-file" id="job-file">No active print</div>
+            <div class="metric-sub" id="job-details" style="display:none"></div>
+            <div class="metric-sub" id="last-update">Waiting for status</div>
+          </div>
+        </div>
+        <div class="controls" id="job-controls" style="display:none">
+          <button id="btn-pause" class="btn-inline" onclick="sendControl('pause')" disabled>
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>
+            Pause
+          </button>
+          <button id="btn-resume" class="btn-inline" onclick="sendControl('resume')" disabled>
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><polygon points="6,4 20,12 6,20"/></svg>
+            Resume
+          </button>
+          <button id="btn-cancel" class="danger btn-inline" onclick="handleCancel()" disabled>
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><rect x="5" y="5" width="14" height="14" rx="2"/></svg>
+            Cancel print
+          </button>
+        </div>
+      </section>
+
+      <section class="card card-temps">
+        <div class="card-head">
+          <span class="card-title">Control</span>
+          <span class="pill" id="printer-subtitle">Anycubic Cloud</span>
+        </div>
+        <div class="control-grid">
+          <div class="control-tile" onclick="openControlModal()">
+            <div class="metric-label">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v11"/><path d="M8 13h8l-2 5h-4z"/><path d="M12 18v4"/></svg>
+              Nozzle
+            </div>
+            <div class="metric-val-row inline-val" id="ctrl-val-nozzle" onclick="editInlineControl(event, 'nozzle')" title="Click number to edit target">
+              <div class="metric-val" id="temp-nozzle">--&deg;C</div>
+              <div class="metric-sub" id="temp-nozzle-target">/ --</div>
+            </div>
+            <div class="temp-bar"><span id="bar-nozzle"></span></div>
+          </div>
+          <div class="control-tile" onclick="openControlModal()">
+            <div class="metric-label">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="13" width="18" height="4" rx="1"/><path d="M7 9c0-1.5 1-2 1-3.5"/><path d="M12 9c0-1.5 1-2 1-3.5"/><path d="M17 9c0-1.5 1-2 1-3.5"/></svg>
+              Hotbed
+            </div>
+            <div class="metric-val-row inline-val" id="ctrl-val-bed" onclick="editInlineControl(event, 'bed')" title="Click number to edit target">
+              <div class="metric-val" id="temp-bed">--&deg;C</div>
+              <div class="metric-sub" id="temp-bed-target">/ --</div>
+            </div>
+            <div class="temp-bar"><span id="bar-bed"></span></div>
+          </div>
+          <div class="control-tile" style="cursor:default">
+            <div class="metric-label">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18h6"/><path d="M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7V17h8v-2.3A7 7 0 0 0 12 2z"/></svg>
+              Light
+            </div>
+            <div style="display:flex;align-items:center;justify-content:space-between;margin-top:6px">
+              <span class="metric-val" id="light-state" style="font-size:15px">Off</span>
+              <button class="switch" id="light-switch" onclick="toggleLight()" title="Toggle printer light"><span class="knob"></span></button>
+            </div>
+          </div>
+          <div class="control-tile" onclick="openControlModal()">
+            <div class="metric-label">Model Fan</div>
+            <div class="metric-val inline-val" id="fan-model" onclick="editInlineControl(event, 'fan_model')" title="Click number to edit">--</div>
+          </div>
+          <div class="control-tile" onclick="openControlModal()">
+            <div class="metric-label">Aux Fan</div>
+            <div class="metric-val inline-val" id="fan-aux" onclick="editInlineControl(event, 'fan_aux')" title="Click number to edit">--</div>
+          </div>
+          <div class="control-tile" onclick="openControlModal()">
+            <div class="metric-label">Exhaust</div>
+            <div class="metric-val inline-val" id="fan-exhaust" onclick="editInlineControl(event, 'fan_exhaust')" title="Click number to edit">--</div>
+          </div>
+        </div>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:10px;padding-top:10px;border-top:1px solid var(--border)">
+          <span class="metric-sub">Speed mode</span>
+          <div style="display:flex;gap:6px" id="speed-mode-group">
+            <button type="button" class="step-btn" data-speed="1" onclick="setSpeedMode(1)">Quiet</button>
+            <button type="button" class="step-btn active" data-speed="2" onclick="setSpeedMode(2)">Standard</button>
+            <button type="button" class="step-btn" data-speed="3" onclick="setSpeedMode(3)">Sport</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="card card-info">
+        <div class="card-head">
+          <span class="card-title">About Device</span>
+          <button class="more-btn" onclick="toggleDeviceMenu(event)" title="Device options">&#8943;</button>
+        </div>
+        <div id="device-menu" class="device-menu">
+          <button onclick="closeDeviceMenu();openFirmwareModal()">Firmware info</button>
+          <button onclick="closeDeviceMenu();openDetailsModal()">Details</button>
+          <button onclick="closeDeviceMenu();refreshPrinters()">Refresh printers</button>
+          <button onclick="closeDeviceMenu();openAccountModal()">Account settings</button>
+          <hr>
+          <button class="danger-item" onclick="closeDeviceMenu();logoutAccount()">Disconnect</button>
+        </div>
+        <div class="device-card-body">
+          <div class="device-preview" id="device-slide-icon">
+            <svg width="64" height="72" viewBox="0 0 52 58" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round">
+              <rect x="6" y="4" width="40" height="48" rx="4"/>
+              <rect x="12" y="12" width="28" height="28" rx="2" stroke-opacity=".55"/>
+              <path d="M16 17h20M26 17v9"/>
+              <path d="M23 26h6l-1.5 4h-3z"/>
+              <line x1="15" y1="36" x2="37" y2="36" stroke-width="2.2"/>
+              <rect x="10" y="52" width="6" height="3" rx="1"/>
+              <rect x="36" y="52" width="6" height="3" rx="1"/>
+            </svg>
+          </div>
+          <div class="device-details" id="device-slide-0">
+            <div class="device-title-row">
+              <div class="device-name" id="info-name">-</div>
+              <span class="badge" id="info-online-badge"><span class="dot" id="info-online-dot"></span><span id="info-online">-</span></span>
+            </div>
+            <div class="device-kv">
+              <span class="k">Model</span><span class="v" id="info-model">-</span>
+              <span class="k">CN</span><span class="v"><span id="info-id">-</span> <button class="copy-btn" onclick="copyDeviceCn()" title="Copy CN"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button></span>
+              <span class="k">Firmware</span><span class="v" id="info-fw">-</span>
+            </div>
+          </div>
+          <div class="device-details" id="device-slide-1" style="display:none">
+            <div class="device-title-row">
+              <div class="device-name" id="ace-name">ACE Pro</div>
+              <span class="badge" id="ace-badge"><span class="dot"></span><span id="ace-status">Not connected</span></span>
+            </div>
+            <div class="device-kv">
+              <span class="k">Firmware</span><span class="v" id="ace-fw">-</span>
+              <span class="k">Temp</span><span class="v" id="ace-temp">--</span>
+              <span class="k">Telemetry</span><span class="v" id="info-telemetry">Idle</span>
+            </div>
+          </div>
+          <button class="device-slide-nav" onclick="setDeviceSlide(app.deviceSlide ? 0 : 1)" title="Switch device view" id="device-slide-arrow">&rsaquo;</button>
+        </div>
+        <div class="device-dots">
+          <button class="device-dot-btn active" id="device-dot-0" onclick="setDeviceSlide(0)" title="Printer"></button>
+          <button class="device-dot-btn" id="device-dot-1" onclick="setDeviceSlide(1)" title="ACE Pro"></button>
+        </div>
+      </section>
+
+      <section class="card" id="card-camera">
+        <div class="camera-stage">
+          <div class="camera-head"><span class="card-title">Camera</span><span id="camera-state">Live printer video</span></div>
+          <video id="camera-video" playsinline autoplay muted hidden></video>
+          <button id="camera-button" class="cam-overlay" onclick="toggleCamera()" title="Start camera">Start camera</button>
+          <button class="camera-fullscreen" onclick="toggleCameraFullscreen()" title="Fullscreen" aria-label="Fullscreen">⛶</button>
+        </div>
+      </section>
+
+      <section class="card" id="card-materials">
+        <div class="card-head">
+          <span class="card-title">Materials</span>
+          <span class="pill">ACE</span>
+        </div>
+        <div class="seg-tabs">
+          <button class="seg-tab locked" id="tab-spool" onclick="setMaterialTab(this, 'spool')">Spool</button>
+          <button class="seg-tab active" id="tab-ace1" onclick="setMaterialTab(this, 'ace1')">ACE 1</button>
+        </div>
+        <div class="ace-tray" id="ace-tray"></div>
+        <div class="drying-sep" id="drying-section">
+          <div class="drying-row">
+            <span class="dry-left"><span>Drying</span><span class="dry-chip" id="dry-chip">32&deg;C</span></span>
+            <button class="switch" id="dry-switch" onclick="toggleDrying()" title="Toggle drying"><span class="switch-knob"></span></button>
+          </div>
+          <button class="dry-summary" id="dry-summary" onclick="openDryingModal()" style="display:none">
+            <span><span class="k" style="color:var(--muted)">Drying temp</span><br><strong id="dry-temp-label">32&deg;C</strong> <span style="color:var(--muted)" id="dry-target-label">/ 55&deg;C</span></span>
+            <span><span class="k" style="color:var(--muted)">Remaining</span><br><strong id="dry-time-label">8h</strong></span>
+            <span style="color:var(--muted)">&rsaquo;</span>
+          </button>
+        </div>
+      </section>
+
+      <section class="card" id="card-axis">
+        <div class="card-head">
+          <span class="card-title">Axis Control</span>
+        </div>
+        <div class="step-switch">
+          <button class="step-btn active" onclick="setAxisStep(this,1)">1 mm</button>
+          <button class="step-btn" onclick="setAxisStep(this,5)">5 mm</button>
+          <button class="step-btn" onclick="setAxisStep(this,15)">15 mm</button>
+          <button class="step-btn" onclick="setAxisStep(this,50)">50 mm</button>
+        </div>
+        <div class="axis-stage">
+          <div class="dpad">
+            <button class="dpad-btn dpad-n" onclick="requestAxis('Y',+1)">Y+</button>
+            <button class="dpad-btn dpad-w" onclick="requestAxis('X',-1)">X-</button>
+            <button class="dpad-home" onclick="requestAxis('XY',0)" title="Home XY"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 10v10h14V10"/></svg></button>
+            <button class="dpad-btn dpad-e" onclick="requestAxis('X',+1)">X+</button>
+            <button class="dpad-btn dpad-s" onclick="requestAxis('Y',-1)">Y-</button>
+          </div>
+          <div class="z-rail">
+            <button onclick="requestAxis('Z',-1)" title="Raise bed">↑ Z−</button>
+            <button onclick="requestAxis('Z',0)" title="Home Z"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 10v10h14V10"/></svg></button>
+            <button onclick="requestAxis('Z',+1)" title="Lower bed">↓ Z+</button>
+          </div>
+        </div>
+        <div id="motion-note" class="axis-hint">Home axes before moving. Check clearance.</div>
+      </section>
+    </div>
+    <section class="card temperature-history" id="temperature-history">
+      <div class="card-head">
+        <span class="card-title">Temperature history</span>
+        <span class="pill">10 min</span>
+      </div>
+      <div class="legend"><span id="legend-nozzle">Nozzle</span><span id="legend-bed">Hotbed</span></div>
+      <canvas id="plot"></canvas>
+      <div class="chart-range"><span>−10 min</span><span>−5 min</span><span>Now</span></div>
+    </section>
+  </main>
+</div>
+
+<div id="details-modal" class="modal-backdrop" onclick="if(event.target===this)closeDetailsModal()">
+  <div class="modal wide">
+    <div class="modal-head">
+      <h2>Details</h2>
+      <button class="banner-close" onclick="closeDetailsModal()" title="Close">&times;</button>
+    </div>
+    <div class="details-grid">
+      <div>
+        <div class="device-preview" style="margin:0 auto 14px;width:110px;height:124px">
+          <svg width="88" height="98" viewBox="0 0 52 58" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round">
+            <rect x="6" y="4" width="40" height="48" rx="4"/><rect x="12" y="12" width="28" height="28" rx="2" stroke-opacity=".55"/>
+            <path d="M16 17h20M26 17v9"/><path d="M23 26h6l-1.5 4h-3z"/><line x1="15" y1="36" x2="37" y2="36" stroke-width="2.2"/>
+            <rect x="10" y="52" width="6" height="3" rx="1"/><rect x="36" y="52" width="6" height="3" rx="1"/>
+          </svg>
+        </div>
+        <div class="details-stats">
+          <div class="stat-row"><span class="k">Print time</span><span class="v" id="det-time">-</span></div>
+          <div class="stat-row"><span class="k">Filament used</span><span class="v" id="det-filament">-</span></div>
+          <div class="stat-row"><span class="k">Print count</span><span class="v" id="det-count">-</span></div>
+        </div>
+      </div>
+      <div class="details-kv">
+        <span class="k">Device name</span><span class="v" id="det-name">-</span>
+        <span class="k">CN</span><span class="v"><span id="det-cn">-</span> <button class="copy-btn" onclick="copyDeviceCn()" title="Copy CN">&#10697;</button></span>
+        <span class="k">Firmware</span><span class="v" id="det-fw">-</span>
+        <span class="k">Model</span><span class="v" id="det-model">-</span>
+        <span class="k">MAC address</span><span class="v" id="det-mac">-</span>
+        <span class="k">Bind time</span><span class="v" id="det-bind">-</span>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div id="firmware-modal" class="modal-backdrop" onclick="if(event.target===this)closeFirmwareModal()">
+  <div class="modal wide" style="max-width:520px">
+    <div class="modal-head">
+      <h2>Firmware info</h2>
+      <button class="banner-close" onclick="closeFirmwareModal()" title="Close">&times;</button>
+    </div>
+    <div class="fw-card">
+      <div class="device-preview" style="width:64px;height:72px">
+        <svg width="52" height="58" viewBox="0 0 52 58" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><rect x="6" y="4" width="40" height="48" rx="4"/><rect x="12" y="12" width="28" height="28" rx="2" stroke-opacity=".55"/></svg>
+      </div>
+      <div>
+        <div class="device-name" id="fw-printer-name">-</div>
+        <div class="metric-sub" id="fw-printer-model">-</div>
+        <div style="margin-top:6px;font-weight:700" id="fw-printer-ver">-</div>
+      </div>
+    </div>
+    <div class="fw-card" id="fw-ace-card">
+      <div>
+        <div class="device-name" id="fw-ace-name">ACE Pro</div>
+        <div class="metric-sub" id="fw-ace-ver">-</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div id="material-modal" class="modal-backdrop" onclick="if(event.target===this)closeMaterialModal()">
+  <div class="modal wide" style="max-width:620px">
+    <div class="modal-head">
+      <h2>Material settings</h2>
+      <button class="banner-close" onclick="closeMaterialModal()" title="Close">&times;</button>
+    </div>
+    <div class="mat-modal-grid">
+      <div style="text-align:center">
+        <div class="spool-drum" id="mat-preview-drum" style="margin:0 auto 10px;width:62px;height:80px"></div>
+        <div style="font-weight:700" id="mat-preview-type">PETG</div>
+        <div class="metric-sub" id="mat-preview-hex">#28302A</div>
+        <div style="display:flex;gap:8px;justify-content:center;margin-top:12px">
+          <button onclick="feedFilament('feed')">Feed</button>
+          <button onclick="feedFilament('retract')">Retract</button>
+        </div>
+      </div>
+      <div>
+        <div class="field">
+          <label>Material type</label>
+          <div class="select-wrap" id="mat-select-wrap">
+            <button type="button" class="select-trigger" id="mat-type-trigger" onclick="toggleMaterialMenu(event)">
+              <span id="mat-type-label">PETG</span>
+              <span style="color:var(--muted);font-size:10px">&#9662;</span>
+            </button>
+            <div class="select-menu" id="mat-type-menu"></div>
+          </div>
+        </div>
+        <div class="metric-sub">Color</div>
+        <div class="swatch-grid" id="mat-swatches"></div>
+      </div>
+    </div>
+    <div class="modal-actions" style="justify-content:flex-end">
+      <div class="modal-right">
+        <button onclick="closeMaterialModal()">Cancel</button>
+        <button class="primary" onclick="saveMaterialSlot()">Save</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div id="drying-modal" class="modal-backdrop" onclick="if(event.target===this)closeDryingModal()">
+  <div class="modal wide" style="max-width:560px">
+    <div class="modal-head">
+      <h2>Drying settings</h2>
+      <button class="banner-close" onclick="closeDryingModal()" title="Close">&times;</button>
+    </div>
+    <div class="metric-sub">Popular materials</div>
+    <div class="preset-grid" id="dry-presets"></div>
+    <div class="dry-summary" style="cursor:default">
+      <span><span class="k" style="color:var(--muted)">Drying temp (max 60&deg;C)</span><br><input id="dry-modal-temp-input" type="number" min="25" max="60" value="55" style="width:72px;padding:4px 8px;border-radius:6px;border:1px solid var(--border);background:var(--bg);color:var(--fg);font-weight:700"> &deg;C</span>
+      <span><span class="k" style="color:var(--muted)">Duration</span><br><input id="dry-modal-hours-input" type="number" min="1" max="24" value="8" style="width:64px;padding:4px 8px;border-radius:6px;border:1px solid var(--border);background:var(--bg);color:var(--fg);font-weight:700"> h</span>
+    </div>
+    <div class="modal-actions" style="justify-content:flex-end">
+      <div class="modal-right">
+        <button onclick="closeDryingModal()">Cancel</button>
+        <button class="primary" onclick="saveDryingSettings()">Save</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div id="control-modal" class="modal-backdrop" onclick="if(event.target===this)closeControlModal()">
+  <div class="modal wide" style="max-width:640px">
+    <div class="modal-head">
+      <h2>Control</h2>
+      <button class="banner-close" onclick="closeControlModal()" title="Close">&times;</button>
+    </div>
+    <div class="ctrl-modal-grid">
+      <div class="device-preview" style="margin:0 auto;width:130px;height:146px">
+        <svg width="104" height="116" viewBox="0 0 52 58" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round">
+          <rect x="6" y="4" width="40" height="48" rx="4"/><rect x="12" y="12" width="28" height="28" rx="2" stroke-opacity=".55"/>
+          <path d="M16 17h20M26 17v9"/><path d="M23 26h6l-1.5 4h-3z"/><line x1="15" y1="36" x2="37" y2="36" stroke-width="2.2"/>
+          <rect x="10" y="52" width="6" height="3" rx="1"/><rect x="36" y="52" width="6" height="3" rx="1"/>
+        </svg>
+      </div>
+      <div class="ctrl-rows">
+        <div class="ctrl-row"><span class="metric-label">Nozzle</span><div class="ctrl-input-wrap"><input id="cm-nozzle" type="number" min="0" max="320" value="0"><span class="ctrl-hint" id="cm-nozzle-hint">Max 320&deg;C</span><span class="ctrl-unit">&deg;C</span></div></div>
+        <div class="ctrl-row"><span class="metric-label">Model Fan</span><div class="ctrl-input-wrap"><input id="cm-fan-model" type="number" min="0" max="100" value="0"><span class="ctrl-unit">%</span></div></div>
+        <div class="ctrl-row"><span class="metric-label">Exhaust Fan</span><div class="ctrl-input-wrap"><input id="cm-fan-exhaust" type="number" min="0" max="100" value="0"><span class="ctrl-unit">%</span></div></div>
+        <div class="ctrl-row"><span class="metric-label">Aux Fan</span><div class="ctrl-input-wrap"><input id="cm-fan-aux" type="number" min="0" max="100" value="0"><span class="ctrl-unit">%</span></div></div>
+        <div class="ctrl-row"><span class="metric-label">Hotbed</span><div class="ctrl-input-wrap"><input id="cm-bed" type="number" min="0" max="120" value="0"><span class="ctrl-hint" id="cm-bed-hint">Max 120&deg;C</span><span class="ctrl-unit">&deg;C</span></div></div>
+        <div class="ctrl-row"><span class="metric-label">Chamber</span><div class="ctrl-input-wrap"><input id="cm-chamber" type="number" min="0" max="65" value="0"><span class="ctrl-hint">65&deg;C</span><span class="ctrl-unit">&deg;C</span></div></div>
+      </div>
+    </div>
+    <div class="modal-actions" style="justify-content:flex-end">
+      <div class="modal-right">
+        <button onclick="closeControlModal()">Cancel</button>
+        <button class="primary" onclick="saveControlModal()">Save</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div id="motion-modal" class="modal-backdrop">
+  <div class="modal">
+    <h2 id="move-title"></h2>
+    <p id="repeat-info"></p>
+    <p>Check that the printer is idle and the bed is clear. Home the axis before jogging it.</p>
+    <div class="modal-actions">
+      <button onclick="finishMove(false)">Cancel</button>
+      <button class="primary" onclick="finishMove(true)">Confirm movement</button>
+    </div>
+  </div>
+</div>
+<div id="account-modal" class="modal-backdrop" onclick="if(event.target===this)closeAccountModal()">
+  <div class="modal">
+    <h2>Anycubic Cloud Account</h2>
+    <p>Sign in on the official Anycubic Cloud page. Your password is never sent to this plugin.</p>
+    <div class="modal-actions">
+      <button class="danger" onclick="logoutAccount()">Disconnect</button>
+      <div class="modal-right">
+        <button onclick="closeAccountModal()">Cancel</button>
+        <button class="primary" onclick="startBrowserLogin()">Sign in</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+const q = id => document.getElementById(id);
+const ru = {
+  "Preparing":"Подготовка","Stopped":"Остановлено","Active job":"Активное задание",
+  "Raise bed":"Поднять стол","Lower bed":"Опустить стол",
+  "Max 320°C":"До 320°C","Max 120°C":"До 120°C","Waiting for Anycubic sign-in...":"Ожидание входа…",
+  "Command 'pause' sent.":"Запрошена пауза.","Command 'resume' sent.":"Запрошено продолжение печати.",
+  "Command 'stop' sent.":"Отправлен запрос отмены печати.","Print cancelled.":"Печать отменена.",
+  "ACE Pro drying stopped.":"Сушка остановлена.",
+  "Retracting filament.":"Выгрузка пластика.","Chamber target is not supported by Cloud API.":"Облако не поддерживает настройку температуры камеры.",
+  "Select an ACE Pro slot (1-4) to feed filament.":"Выберите слот ACE Pro для подачи пластика.",
+  "ACE Pro is not connected to this printer.":"ACE Pro не подключён.",
+  "External spool holder is unavailable while ACE 1 is connected.":"Внешняя катушка недоступна при подключённом ACE 1.",
+  "Cloud Printers":"Принтеры","Refresh printers":"Обновить список","Connect your account to load printers.":"Войдите, чтобы увидеть принтеры.",
+  "No printers found in this account.":"В аккаунте нет принтеров.","Connected":"Подключено","Not connected":"Нет подключения",
+  "No printer selected":"Принтер не выбран","Telemetry idle":"Ожидание данных","Idle":"Простой","No active print":"Нет активной печати",
+  "Waiting for status":"Ожидание статуса","Pause":"Пауза","Resume":"Продолжить",
+  "Cancel print":"Отменить печать","Confirm cancellation":"Подтвердить отмену",
+  "Online":"В сети","Offline":"Не в сети","Printer Offline":"Не в сети","Printer is offline":"Принтер не в сети","Disconnected":"Отключено",
+  "Ready":"Готов","Printing":"Печать","Paused":"Пауза","Heating":"Нагрев","Completed":"Готово","Error":"Ошибка",
+  "Control":"Управление","Nozzle":"Сопло","Hotbed":"Стол","Light":"Подсветка","Off":"Выкл.","On":"Вкл.",
+  "Model Fan":"Обдув","Aux Fan":"Доп. обдув","Exhaust":"Вытяжка","Speed mode":"Скорость","Quiet":"Тихо","Standard":"Обычно","Sport":"Спорт",
+  "About Device":"Об устройстве","Firmware info":"О прошивке","Details":"Подробности","Account settings":"Настройки аккаунта",
+  "Disconnect":"Выйти","Model":"Модель","Firmware":"Прошивка","Temp":"Темп.","Telemetry":"Телеметрия","Camera":"Камера",
+  "Materials":"Материалы","Spool":"Катушка","Drying":"Сушка","Drying temp":"Температура сушки","Remaining":"Осталось",
+  "Axis Control":"Перемещение осей","Print time":"Время печати","Filament used":"Расход пластика","Print count":"Заданий",
+  "Device name":"Имя устройства","MAC address":"MAC-адрес","Bind time":"Дата привязки","Material settings":"Настройки материала",
+  "Feed":"Подать","Retract":"Выгрузить","Material type":"Материал","Color":"Цвет","Cancel":"Отмена","Save":"Сохранить",
+  "Drying settings":"Настройки сушки","Popular materials":"Материалы","Drying temp (max 60°C)":"Температура сушки (до 60°C)",
+  "Duration":"Длительность","h":"ч","Exhaust Fan":"Вытяжка","Chamber":"Камера","Empty":"Пусто","Not detected":"Не обнаружено",
+  "Anycubic Cloud Account":"Аккаунт Anycubic Cloud","Sign in on the official Anycubic Cloud page. Your password is never sent to this plugin.":"Войдите на сайте Anycubic Cloud. Плагин не получает ваш пароль.",
+  "Sign in":"Войти","Sign in to Anycubic Cloud":"Вход в Anycubic Cloud","Sign in is required before you can use printer controls.":"Войдите, чтобы управлять принтерами.",
+  "Waiting for the official Anycubic sign-in window...":"Ожидание окна входа Anycubic…","Waiting for Anycubic Cloud sign-in...":"Ожидание входа в Anycubic Cloud…",
+  "Cloud login expired":"Войдите в облако повторно","Connected to Anycubic Cloud.":"Вход в Anycubic Cloud выполнен.",
+  "Disconnected from Anycubic Cloud.":"Вы вышли из Anycubic Cloud.","Refreshing printer list...":"Обновление списка принтеров…",
+  "Dismiss":"Скрыть","Click number to edit target":"Нажмите для изменения цели","Toggle printer light":"Подсветка","Click number to edit":"Нажмите для изменения",
+  "Device options":"Параметры устройства","Copy CN":"Скопировать CN","Switch device view":"Сменить устройство","Printer":"Принтер",
+  "Toggle drying":"Включить или выключить сушку","Home XY":"Парковка XY","Home Z":"Парковка Z","Home ":"Парковка ","Close":"Закрыть","External spool":"Внешняя катушка",
+  "Temperature":"Температура","Temperature history":"История температуры","10 min":"10 мин","−10 min":"−10 мин","−5 min":"−5 мин","Now":"Сейчас","1 mm":"1 мм","5 mm":"5 мм","15 mm":"15 мм","50 mm":"50 мм"," mm":" мм",
+  "Home axes before moving. Check clearance.":"Сначала припаркуйте оси. Убедитесь, что путь свободен.",
+  "Requires a connected, idle Kobra S1.":"Доступно для Kobra S1 в сети вне печати.",
+  "Check that the printer is idle and the bed is clear. Home the axis before jogging it.":"Убедитесь, что принтер простаивает, а стол свободен. Перед перемещением выполните парковку оси.",
+  "Confirm movement":"Подтвердить движение","Motion requested. Check the printer.":"Команда отправлена. Проверьте принтер.",
+  "Axis control requires an idle, connected Kobra S1":"Для движения нужен свободный Kobra S1 в сети.",
+  "Motion was not acknowledged. Check the printer.":"Нет подтверждения движения. Проверьте принтер.",
+  "Printer changed. Please retry.":"Выбран другой принтер. Повторите действие.",
+  "Cloud operation failed":"Не удалось выполнить команду","Printer offline":"Принтер не в сети",
+  "Open Anycubic Cloud ↗":"Открыть Anycubic Cloud ↗","Use the Anycubic app for live video. This panel does not receive the stream.":"Для просмотра видео используйте приложение Anycubic. Панель не получает видеопоток.",
+  "Cloud · HTTPS":"Облако · HTTPS","MQTT live":"MQTT · онлайн","MQTT connecting":"Подключение MQTT","Connecting":"Подключение",
+  "TLS rejected without a client certificate":"сервер отклонил TLS без клиентского сертификата",
+  "Cannot load certificate files":"не удалось загрузить сертификаты",
+  "Server certificate verification failed":"сертификат сервера не прошёл проверку",
+  "No fresh data":"Данные устарели","Checking status":"Получение статуса","TLS unavailable":"Ошибка TLS",
+  "Connected, awaiting data":"Подключено, ожидание данных","Reconnecting":"Повтор подключения","Disabled":"Отключено"
+};
+let russian = navigator.language.toLowerCase().startsWith("ru");
+try { const saved = localStorage.getItem("anysharik.language"); if (saved) russian = saved === "ru"; } catch {}
+const t = text => russian && Object.hasOwn(ru,text) ? ru[text] : text;
+function translateLabels() {
+  document.documentElement.lang = russian ? "ru" : "en";
+  q("language").textContent = russian ? "EN" : "RU";
+  const labels = russian ? ru : Object.fromEntries(Object.entries(ru).map(([key,value]) => [value,key]));
+  const walk = document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT);
+  while (walk.nextNode()) {
+    const node = walk.currentNode, label = node.data.trim();
+    if (!label || !Object.hasOwn(labels,label) || node.parentElement.closest("script,.printer-name,.printer-model,#printer-title,#job-file,#info-name,#auth-label,#move-title")) continue;
+    if (labels[label] !== label) node.data = node.data.replace(label,labels[label]);
+  }
+  document.querySelectorAll("[title]").forEach(el => {
+    if (Object.hasOwn(labels,el.title)) el.title = labels[el.title];
+  });
+}
+function switchLanguage() {
+  russian = !russian;
+  try { localStorage.setItem("anysharik.language",russian ? "ru" : "en"); } catch {}
+  translateLabels();
+  if (app.lastStatus) renderStatus(app.lastStatus,app.live);
+  if (russian) translateLabels();
+  plotTemperatures();
+  updateMotion();
+  showTransport();
+}
+const MATERIAL_TYPES = ["PLA", "PLA+", "PLA Silk", "PETG", "ABS", "ASA", "TPU", "PA", "PC", "Empty"];
+const SWATCHES = ["#28302A","#F2F4F7","#EEDEC9","#B6BCC4","#858A94","#D91E18","#DF4C73","#F493A7","#F36D21","#F2B705","#784B32","#5BA64B","#1E54A8","#42BCE6"];
+const DRY_PRESETS = [
+  { name: "PLA", temp: 45, hours: 4 },
+  { name: "PLA-CF", temp: 55, hours: 8 },
+  { name: "PETG", temp: 55, hours: 8 },
+  { name: "TPU", temp: 55, hours: 8 },
+  { name: "ASA", temp: 55, hours: 8 },
+  { name: "ABS", temp: 55, hours: 8 },
+  { name: "PA", temp: 55, hours: 12 },
+  { name: "PC", temp: 55, hours: 12 },
+];
+const app = {
+  auth: false, email: "", printers: [], selected: 0, cancelArmed: false, cancelTimer: null, bannerTimer: null, deviceSlide: 0,
+  matTab: "ace1", editSlot: 0, draftType: "PETG", draftColor: "#28302A",
+  externalSpool: { type: "Empty", color: "" },
+  slots: [],
+  drying: { on: false, cur: null, target: 55, hours: 8, preset: "PETG" },
+  targets: { nozzle: 0, bed: 0, chamber: 0, fan_model: 0, fan_aux: 0, fan_exhaust: 0 },
+  lastStatus: null,
+  editingInline: false,
+};
+
+function esc(v) {
+  return String(v).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+
+function showBanner(text, kind) {
+  const el = q("banner");
+  const txt = q("banner-text");
+  if (app.bannerTimer) {
+    clearTimeout(app.bannerTimer);
+    app.bannerTimer = null;
+  }
+  if (!text) {
+    el.className = "banner";
+    txt.textContent = "";
+    return;
+  }
+  txt.textContent = t(text);
+  el.className = "banner visible " + (kind || "");
+  app.bannerTimer = setTimeout(() => showBanner(""), kind === "error" ? 4500 : 3000);
+}
+
+function disarmCancel() {
+  app.cancelArmed = false;
+  if (app.cancelTimer) {
+    clearTimeout(app.cancelTimer);
+    app.cancelTimer = null;
+  }
+  const btn = q("btn-cancel");
+  btn.classList.remove("armed");
+  btn.textContent = t("Cancel print");
+}
+
+function handleCancel() {
+  if (!app.cancelArmed) {
+    app.cancelArmed = true;
+    const btn = q("btn-cancel");
+    btn.classList.add("armed");
+    btn.textContent = t("Confirm cancellation");
+    app.cancelTimer = setTimeout(disarmCancel, 4000);
+    return;
+  }
+  disarmCancel();
+  sendControl("cancel");
+}
+
+function sendControl(action) {
+  if (!app.selected) return;
+  const message = action === "cancel"
+    ? (russian ? "Отмена печати…" : "Cancelling print…")
+    : (russian ? "Отправка команды…" : "Sending " + action + " command...");
+  showBanner(message, "");
+  orca.postMessage({ action, device_id: app.selected });
+}
+
+function refreshPrinters() {
+  showBanner("Refreshing printer list...", "");
+  orca.postMessage({ action: "refresh" });
+}
+
+function selectPrinter(id) {
+  app.selected = Number(id) || 0;
+  resetDevice();
+  renderPrinters();
+  renderMaterials();
+  orca.postMessage({ action: "select", id: app.selected });
+}
+
+function openAccountModal() {
+  q("account-modal").classList.add("open");
+}
+
+function closeAccountModal() {
+  q("account-modal").classList.remove("open");
+}
+
+function startBrowserLogin() {
+  closeAccountModal();
+  showBanner("Waiting for Anycubic sign-in...", "");
+  orca.postMessage({ action: "login" });
+}
+
+function toggleDeviceMenu(ev) {
+  ev.stopPropagation();
+  q("device-menu").classList.toggle("open");
+}
+
+function closeDeviceMenu() {
+  const menu = q("device-menu");
+  if (menu) menu.classList.remove("open");
+  const matMenu = q("mat-type-menu");
+  if (matMenu) matMenu.classList.remove("open");
+}
+
+document.addEventListener("click", closeDeviceMenu);
+
+function setDeviceSlide(index) {
+  app.deviceSlide = index ? 1 : 0;
+  q("device-slide-0").style.display = app.deviceSlide === 0 ? "grid" : "none";
+  q("device-slide-1").style.display = app.deviceSlide === 1 ? "grid" : "none";
+  q("device-dot-0").classList.toggle("active", app.deviceSlide === 0);
+  q("device-dot-1").classList.toggle("active", app.deviceSlide === 1);
+  q("device-slide-arrow").innerHTML = app.deviceSlide === 0 ? "&rsaquo;" : "&lsaquo;";
+}
+
+function copyDeviceCn() {
+  const cn = q("info-id").textContent || "";
+  if (!cn || cn === "-") return;
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(cn).then(() => showBanner("Copied CN: " + cn, "ok")).catch(() => {});
+  } else {
+    showBanner("CN: " + cn, "ok");
+  }
+}
+
+function openDetailsModal() { q("details-modal").classList.add("open"); }
+function closeDetailsModal() { q("details-modal").classList.remove("open"); }
+function openFirmwareModal() { q("firmware-modal").classList.add("open"); }
+function closeFirmwareModal() { q("firmware-modal").classList.remove("open"); }
+
+const repeatWindowMs = 30000;
+function clearRepeat() {
+  app.repeat = null;
+  clearInterval(app.repeatTimer);
+}
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) {
+    clearRepeat();
+    finishMove(false);
+    updateMotion();
+  }
+});
+
+function requestAxis(axis, direction) {
+  const printer = app.printers.find(p => Number(p.id) === Number(app.selected));
+  if (app.axisPending || app.move || !printer || !printer.online || !app.motion || Date.now()-app.motionAt > 15000) return;
+  const distance = direction * (app.step || 1);
+  const command = direction ? axis + " " + (distance > 0 ? "+" : "") + distance + t(" mm") : t("Home ") + axis;
+  const bed = axis === "Z" && direction ? t(direction > 0 ? "Lower bed" : "Raise bed") + " · " : "";
+  q("move-title").textContent = printer.name + " · " + bed + command;
+  app.move = {action:"axis", device_id:app.selected, axis, distance, confirmed:true};
+  const repeat = app.repeat;
+  if (repeat && repeat.device_id === app.selected && repeat.axis === axis &&
+      repeat.distance === distance && performance.now() < repeat.until) {
+    sendMove();
+    return;
+  }
+  clearRepeat();
+  q("repeat-info").textContent = !direction ? "" : russian
+    ? "В течение 30 секунд этот же шаг в том же направлении выполняется без повторного подтверждения."
+    : "For 30 seconds, the same step in this direction will run without another confirmation.";
+  q("motion-modal").classList.add("open");
+}
+
+function finishMove(confirmed) {
+  q("motion-modal").classList.remove("open");
+  if (!confirmed || !app.move || !app.motion || app.selected !== app.move.device_id ||
+      Date.now()-app.motionAt > 15000) {
+    app.move = null;
+    return;
+  }
+  if (app.move.distance) {
+    app.repeat = {...app.move, until:performance.now()+repeatWindowMs};
+    app.repeatTimer = setInterval(updateMotion, 1000);
+  }
+  sendMove();
+}
+
+function sendMove() {
+  const move = app.move;
+  app.move = null;
+  app.axisPending = true;
+  updateMotion();
+  orca.postMessage(move);
+}
+
+function updateMotion() {
+  const enabled = app.motion && Date.now()-app.motionAt <= 15000;
+  if (!enabled || (app.repeat && performance.now() >= app.repeat.until)) clearRepeat();
+  document.querySelectorAll("#card-axis button").forEach(btn => btn.disabled = !enabled || app.axisPending);
+  q("motion-note").textContent = t(enabled ? "Home axes before moving. Check clearance." : "Requires a connected, idle Kobra S1.");
+  if (app.repeat) {
+    const {axis, distance, until} = app.repeat;
+    const seconds = Math.max(0, Math.ceil((until-performance.now())/1000));
+    const step = axis + (distance > 0 ? "+" : "−") + " " + Math.abs(distance) + t(" mm");
+    q("motion-note").textContent = step + (russian ? " без подтверждения · " + seconds + " с" : " without confirmation · " + seconds + " s");
+  }
+  if (!enabled && app.move) finishMove(false);
+}
+
+function setMaterialTab(btn, tab) {
+  const chosen = app.printers.find(p => Number(p.id) === Number(app.selected));
+  const hasAce = chosen ? chosen.has_ace !== false : true;
+  if (tab === "spool" && hasAce) {
+    showBanner("External spool holder is unavailable while ACE 1 is connected.", "error");
+    return;
+  }
+  if (tab === "ace1" && !hasAce) {
+    showBanner("ACE Pro is not connected to this printer.", "error");
+    return;
+  }
+  btn.parentElement.querySelectorAll(".seg-tab").forEach(el => el.classList.remove("active"));
+  btn.classList.add("active");
+  app.matTab = tab || "ace1";
+  renderMaterials();
+}
+
+function renderMaterials() {
+  const tray = q("ace-tray");
+  if (!tray) return;
+  const chosen = app.printers.find(p => Number(p.id) === Number(app.selected));
+  const hasAce = chosen ? chosen.has_ace !== false : true;
+  q("tab-spool").classList.toggle("locked", hasAce);
+  q("tab-ace1").classList.toggle("locked", !hasAce);
+  q("tab-spool").classList.toggle("active", !hasAce);
+  q("tab-ace1").classList.toggle("active", hasAce);
+  if (!hasAce) {
+    const ext = app.externalSpool || { type: "Empty", color: "" };
+    const empty = !ext.type || ext.type === "Empty";
+    const style = empty ? "" : `style="--spool-color:${esc(ext.color || "#28302A")}"`;
+    tray.innerHTML = `<button class="spool-slot" style="grid-column:1/-1;justify-self:center;min-width:96px" onclick="openMaterialModal(-1)" title="External spool">
+      <div class="spool-drum ${empty ? "empty" : ""}" ${style}></div>
+      <span class="spool-type">${esc(empty ? t("Empty") : ext.type)}</span>
+      <span class="spool-num" style="width:auto;padding:0 6px;border-radius:999px">${t("Spool")}</span>
+    </button>`;
+    q("drying-section").style.display = "none";
+    q("ace-temp").textContent = "--";
+    return;
+  }
+  q("drying-section").style.display = "grid";
+  q("dry-switch").disabled = !(chosen && chosen.online);
+  const aceTempText = app.drying.cur != null ? app.drying.cur + "°C" : "--";
+  q("ace-temp").textContent = aceTempText;
+  tray.innerHTML = app.slots.map((s, idx) => {
+    const empty = !s.type || s.type === "Empty";
+    const style = empty ? "" : `style="--spool-color:${esc(s.color || "#28302A")}"`;
+    return `<button class="spool-slot" onclick="openMaterialModal(${idx})" title="Configure slot ${idx + 1}">
+      <div class="spool-drum ${empty ? "empty" : ""}" ${style}></div>
+      <span class="spool-type">${esc(empty ? t("Empty") : s.type)}</span>
+      <span class="spool-num">${idx + 1}</span>
+    </button>`;
+  }).join("");
+  q("dry-switch").classList.toggle("on", !!app.drying.on);
+  q("dry-chip").textContent = aceTempText;
+  q("dry-summary").style.display = app.drying.on ? "flex" : "none";
+  q("dry-temp-label").textContent = aceTempText;
+  q("dry-target-label").textContent = "/ " + app.drying.target + "°C";
+  q("dry-time-label").textContent = app.drying.remain_min
+    ? Math.floor(app.drying.remain_min / 60) + "h " + (app.drying.remain_min % 60) + "m"
+    : app.drying.hours + "h";
+}
+
+function toggleMaterialMenu(ev) {
+  ev.stopPropagation();
+  q("mat-type-menu").classList.toggle("open");
+}
+
+function pickMaterialType(type) {
+  app.draftType = type;
+  q("mat-type-menu").classList.remove("open");
+  renderMaterialTypeMenu();
+  updateMaterialDraft();
+}
+
+function renderMaterialTypeMenu() {
+  q("mat-type-label").textContent = app.draftType;
+  q("mat-type-menu").innerHTML = MATERIAL_TYPES.map(t =>
+    `<button type="button" class="select-opt ${t === app.draftType ? "active" : ""}" onclick="pickMaterialType('${t}')"><span style="width:14px;display:inline-block">${t === app.draftType ? "&#10003;" : ""}</span>${esc(t)}</button>`
+  ).join("");
+}
+
+function openMaterialModal(idx) {
+  app.editSlot = idx;
+  const slot = (idx === -1 ? app.externalSpool : app.slots[idx]) || { type: "PETG", color: "#28302A" };
+  app.draftType = slot.type || "PETG";
+  app.draftColor = slot.color || "#28302A";
+  renderMaterialTypeMenu();
+  q("mat-swatches").innerHTML = SWATCHES.map(hex =>
+    `<button class="swatch ${hex === app.draftColor ? "active" : ""}" style="background:${hex}" onclick="pickSwatch('${hex}')"></button>`
+  ).join("");
+  updateMaterialDraft();
+  q("material-modal").classList.add("open");
+}
+
+function closeMaterialModal() {
+  q("mat-type-menu").classList.remove("open");
+  q("material-modal").classList.remove("open");
+}
+
+function pickSwatch(hex) {
+  app.draftColor = hex;
+  q("mat-swatches").querySelectorAll(".swatch").forEach(el => {
+    el.classList.toggle("active", el.getAttribute("onclick").includes(hex));
+  });
+  updateMaterialDraft();
+}
+
+function updateMaterialDraft() {
+  const type = app.draftType || "Empty";
+  const empty = type === "Empty";
+  const drum = q("mat-preview-drum");
+  drum.classList.toggle("empty", empty);
+  drum.style.setProperty("--spool-color", app.draftColor || "#28302A");
+  q("mat-preview-type").textContent = type;
+  q("mat-preview-hex").textContent = empty ? "-" : app.draftColor;
+}
+
+function saveMaterialSlot() {
+  const type = app.draftType || "Empty";
+  const color = type === "Empty" ? "" : app.draftColor;
+  const next = { type, color };
+  const idx = app.editSlot;
+  if (idx === -1) {
+    app.externalSpool = next;
+    closeMaterialModal();
+    renderMaterials();
+    showBanner("Updated external spool preview (" + type + ").", "ok");
+    return;
+  }
+  app.slots[idx] = next;
+  closeMaterialModal();
+  renderMaterials();
+  orca.postMessage({
+    device_id: app.selected,
+    action: "set_ace_slot",
+    slot_index: idx,
+    material_type: type === "Empty" ? "" : type,
+    color: color || "#FFFFFF",
+  });
+}
+
+function feedFilament(act) {
+  const chosen = app.printers.find(p => Number(p.id) === Number(app.selected));
+  if (!chosen || !chosen.online) return;
+  if (act === "feed" && (app.editSlot == null || app.editSlot < 0)) {
+    showBanner("Select an ACE Pro slot (1-4) to feed filament.", "error");
+    return;
+  }
+  orca.postMessage({
+    device_id: app.selected,
+    action: "feed_filament",
+    feed_action: act,
+    slot_index: app.editSlot >= 0 ? app.editSlot : 0,
+  });
+}
+
+function toggleLight() {
+  const chosen = app.printers.find(p => Number(p.id) === Number(app.selected));
+  if (!chosen || !chosen.online) return;
+  const nextOn = !app.lightOn;
+  app.lightOn = nextOn;
+  q("light-switch").classList.toggle("on", nextOn);
+  setText("light-state", nextOn ? "On" : "Off");
+  orca.postMessage({ device_id: app.selected, action: "set_light", on: nextOn });
+}
+
+function setSpeedMode(mode) {
+  const chosen = app.printers.find(p => Number(p.id) === Number(app.selected));
+  if (!chosen || !chosen.online) return;
+  app.speedMode = mode;
+  document.querySelectorAll("#speed-mode-group .step-btn").forEach(btn => {
+    btn.classList.toggle("active", Number(btn.getAttribute("data-speed")) === Number(mode));
+  });
+  orca.postMessage({ device_id: app.selected, action: "set_print_settings", settings: { print_speed_mode: mode } });
+}
+
+function toggleDrying() {
+  const chosen = app.printers.find(p => Number(p.id) === Number(app.selected));
+  if (!chosen || !chosen.online) return;
+  const nextOn = !app.drying.on;
+  const temp = Math.max(25, Math.min(60, Math.round(Number(app.drying.target) || 55)));
+  const hours = Math.max(1, Math.min(24, Math.round(Number(app.drying.hours) || 8)));
+  app.drying.on = nextOn;
+  renderMaterials();
+  orca.postMessage({
+    device_id: app.selected,
+    action: "set_drying",
+    on: nextOn,
+    target_temp: temp,
+    duration_min: hours * 60,
+  });
+}
+
+function openDryingModal() {
+  q("dry-presets").innerHTML = DRY_PRESETS.map((p, idx) =>
+    `<button class="preset-chip ${p.name === app.drying.preset ? "active" : ""}" onclick="selectDryPreset(${idx})">${esc(p.name)}</button>`
+  ).join("");
+  q("dry-modal-temp-input").value = String(Math.max(25, Math.min(60, Number(app.drying.target) || 55)));
+  q("dry-modal-hours-input").value = String(Math.max(1, Math.min(24, Math.round(Number(app.drying.hours) || 8))));
+  q("drying-modal").classList.add("open");
+}
+
+function closeDryingModal() { q("drying-modal").classList.remove("open"); }
+
+function selectDryPreset(idx) {
+  const p = DRY_PRESETS[idx];
+  if (!p) return;
+  app.drying.preset = p.name;
+  app.drying.target = Math.max(25, Math.min(60, p.temp));
+  app.drying.hours = p.hours;
+  openDryingModal();
+}
+
+function saveDryingSettings() {
+  const temp = Math.max(25, Math.min(60, Math.round(Number(q("dry-modal-temp-input").value) || 55)));
+  const hours = Math.max(1, Math.min(24, Math.round(Number(q("dry-modal-hours-input").value) || 8)));
+  app.drying.target = temp;
+  app.drying.hours = hours;
+  app.drying.on = true;
+  closeDryingModal();
+  renderMaterials();
+  orca.postMessage({
+    device_id: app.selected,
+    action: "set_drying",
+    on: true,
+    target_temp: temp,
+    duration_min: hours * 60,
+  });
+}
+
+function openControlModal() {
+  const chosen = app.printers.find(p => Number(p.id) === Number(app.selected));
+  if (!chosen || !chosen.online) return;
+  const s = app.lastStatus || {};
+  q("cm-nozzle").value = app.targets.nozzle;
+  q("cm-bed").value = app.targets.bed;
+  q("cm-chamber").value = app.targets.chamber;
+  q("cm-fan-model").value = app.targets.fan_model;
+  q("cm-fan-aux").value = app.targets.fan_aux;
+  q("cm-fan-exhaust").value = app.targets.fan_exhaust;
+  q("cm-nozzle-hint").textContent = (s.nozzle != null ? "Now " + s.nozzle + "°C / " : "") + "Max 320°C";
+  q("cm-bed-hint").textContent = (s.bed != null ? "Now " + s.bed + "°C / " : "") + "Max 120°C";
+  q("control-modal").classList.add("open");
+}
+
+function closeControlModal() { q("control-modal").classList.remove("open"); }
+
+function setText(id, value) {
+  const el = q(id);
+  if (el) el.textContent = value;
+}
+
+function applyTargetValue(key, val) {
+  const limits = { nozzle: [0, 320], bed: [0, 120], chamber: [0, 65], fan_model: [0, 100], fan_aux: [0, 100], fan_exhaust: [0, 100] };
+  const [lo, hi] = limits[key] || [0, 100];
+  const num = Math.max(lo, Math.min(hi, Math.round(Number(val) || 0)));
+  app.targets[key] = num;
+  if (key === "nozzle") setText("temp-nozzle-target", "/" + num + "°C");
+  else if (key === "bed") setText("temp-bed-target", "/" + num + "°C");
+  else if (key === "chamber") setText("temp-chamber-target", "/" + num + "°C");
+  else if (key === "fan_model") setText("fan-model", num + "%");
+  else if (key === "fan_aux") setText("fan-aux", num + "%");
+  else if (key === "fan_exhaust") setText("fan-exhaust", num + "%");
+  return num;
+}
+
+function saveControlModal() {
+  const nozzle = applyTargetValue("nozzle", q("cm-nozzle").value);
+  const bed = applyTargetValue("bed", q("cm-bed").value);
+  applyTargetValue("chamber", q("cm-chamber").value);
+  const fanModel = applyTargetValue("fan_model", q("cm-fan-model").value);
+  const fanAux = applyTargetValue("fan_aux", q("cm-fan-aux").value);
+  const fanExhaust = applyTargetValue("fan_exhaust", q("cm-fan-exhaust").value);
+  closeControlModal();
+  orca.postMessage({
+    device_id: app.selected,
+    action: "set_print_settings",
+    settings: {
+      target_nozzle_temp: nozzle,
+      target_hotbed_temp: bed,
+      fan_speed_pct: fanModel,
+      aux_fan_speed_pct: fanAux,
+      box_fan_level: fanExhaust,
+    },
+  });
+}
+
+function editInlineControl(ev, key) {
+  ev.stopPropagation();
+  const chosen = app.printers.find(p => Number(p.id) === Number(app.selected));
+  if (!chosen || !chosen.online) return;
+  const host = ev.currentTarget;
+  if (host.querySelector("input")) return;
+  const prevHtml = host.innerHTML;
+  const unit = key.startsWith("fan_") ? "%" : "°C";
+  const input = document.createElement("input");
+  input.type = "number";
+  input.className = "inline-num-input";
+  input.value = String(app.targets[key] || 0);
+  const suffix = document.createElement("span");
+  suffix.className = "metric-sub";
+  suffix.textContent = unit;
+  host.innerHTML = "";
+  host.appendChild(input);
+  host.appendChild(suffix);
+  app.editingInline = true;
+  input.focus();
+  input.select();
+  let done = false;
+  function commit(save) {
+    if (done) return;
+    done = true;
+    app.editingInline = false;
+    const nextVal = input.value;
+    host.innerHTML = prevHtml;
+    if (save) {
+      const n = applyTargetValue(key, nextVal);
+      const apiKeyMap = {
+        nozzle: "target_nozzle_temp",
+        bed: "target_hotbed_temp",
+        fan_model: "fan_speed_pct",
+        fan_aux: "aux_fan_speed_pct",
+        fan_exhaust: "box_fan_level",
+      };
+      const apiKey = apiKeyMap[key];
+      if (apiKey) {
+        orca.postMessage({ device_id: app.selected, action: "set_print_settings", settings: { [apiKey]: n } });
+      } else {
+        showBanner("Chamber target is not supported by Cloud API.", "error");
+      }
+    }
+  }
+  input.addEventListener("click", e => e.stopPropagation());
+  input.addEventListener("keydown", e => {
+    if (e.key === "Enter") commit(true);
+    else if (e.key === "Escape") commit(false);
+  });
+  input.addEventListener("blur", () => commit(true));
+}
+
+function setAxisStep(btn, step) {
+  if (step !== (app.step || 1)) clearRepeat();
+  app.step = step;
+  updateMotion();
+  btn.parentElement.querySelectorAll(".step-btn").forEach(el => el.classList.remove("active"));
+  btn.classList.add("active");
+}
+
+function logoutAccount() {
+  closeAccountModal();
+  orca.postMessage({ action: "logout" });
+}
+
+function renderAuth() {
+  const dot = q("auth-dot");
+  dot.className = "dot " + (app.auth ? "online" : "offline");
+  q("auth-label").textContent = app.auth ? (app.email || "Connected") : "Not connected";
+}
+
+function renderPrinters() {
+  const list = q("printer-list");
+  if (!app.printers.length) {
+    list.innerHTML = app.auth
+      ? '<div class="empty-box">No printers found in this account.</div>'
+      : '<div class="empty-box">Connect your account to load printers.</div>';
+  } else {
+    list.innerHTML = app.printers.map(p => {
+      const id = Number(p.id) || 0;
+      const selected = id === Number(app.selected);
+      const online = !!p.online;
+      return `<button class="printer-item ${selected ? "selected" : ""} ${online ? "" : "is-offline"}" onclick="selectPrinter(${id})">
+        <span class="printer-left">
+          <span class="printer-icon"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9V2h12v7"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg></span>
+          <span class="printer-meta">
+            <div class="printer-name">${esc(p.name || "Anycubic printer")}</div>
+            <div class="printer-model">${esc(p.model || "Cloud device")}</div>
+          </span>
+        </span>
+        <span class="pill"><span class="dot ${online ? "online" : "offline"}"></span>${t(online ? "Online" : "Offline")}</span>
+      </button>`;
+    }).join("");
+  }
+
+  const chosen = app.printers.find(p => Number(p.id) === Number(app.selected));
+  const hasPrinter = !!chosen;
+  const isOnline = !!(chosen && chosen.online);
+  if (!isOnline) {
+    q("job-controls").style.display = "none";
+  }
+  q("btn-pause").disabled = !isOnline;
+  q("btn-resume").disabled = !isOnline;
+  q("btn-cancel").disabled = !isOnline;
+
+  document.querySelectorAll("#card-materials button").forEach(btn => {
+    btn.disabled = !isOnline;
+  });
+  ["card-materials", "card-axis"].forEach(id => {
+    const el = q(id);
+    if (el) el.classList.toggle("is-offline", hasPrinter && !isOnline);
+  });
+  if (chosen) {
+    q("printer-title").textContent = chosen.name || "Anycubic printer";
+    q("printer-subtitle").textContent = chosen.model || "Anycubic Cloud printer";
+    q("info-name").textContent = chosen.name || "-";
+    q("info-model").textContent = chosen.model || "-";
+    q("info-id").textContent = chosen.cn || chosen.id || "-";
+    q("info-fw").textContent = chosen.firmware || "-";
+    q("ace-name").textContent = chosen.ace_name || "ACE Pro";
+    q("ace-fw").textContent = chosen.has_ace === false ? "Not connected" : (chosen.ace_firmware || "-");
+    q("ace-status").textContent = chosen.has_ace === false ? "Not connected" : "Connected";
+    q("ace-badge").className = "badge " + (chosen.has_ace === false ? "danger" : "ok");
+    q("det-name").textContent = chosen.name || "-";
+    q("det-cn").textContent = chosen.cn || chosen.id || "-";
+    q("det-fw").textContent = chosen.firmware || "-";
+    q("det-model").textContent = chosen.model || "-";
+    q("det-mac").textContent = chosen.mac || "-";
+    q("det-bind").textContent = chosen.bind_time || "-";
+    q("det-time").textContent = chosen.print_time || "-";
+    q("det-filament").textContent = chosen.filament || "-";
+    q("det-count").textContent = chosen.print_count || "-";
+    q("fw-printer-name").textContent = chosen.name || "-";
+    q("fw-printer-model").textContent = chosen.model || "-";
+    q("fw-printer-ver").textContent = chosen.firmware || "-";
+    q("fw-ace-name").textContent = chosen.ace_name || "ACE Pro";
+    q("fw-ace-ver").textContent = chosen.ace_firmware || "Not detected";
+    q("info-online").textContent = t(isOnline ? "Online" : "Offline");
+    q("info-online-badge").className = "badge " + (isOnline ? "ok" : "danger");
+    q("info-online-dot").className = "dot " + (isOnline ? "online" : "offline");
+    if (!isOnline) {
+      q("mqtt-dot").className = "dot offline";
+      q("mqtt-label").textContent = "Printer offline";
+      q("info-telemetry").textContent = "Offline";
+    }
+  } else {
+    q("printer-title").textContent = "No printer selected";
+    q("printer-subtitle").textContent = app.auth
+      ? "Select a printer from the sidebar"
+      : "Connect your Anycubic Cloud account";
+    ["info-name", "info-model", "info-id", "info-fw", "det-name", "det-cn", "det-fw", "det-model", "det-mac", "det-bind", "det-time", "det-filament", "det-count", "fw-printer-name", "fw-printer-model", "fw-printer-ver"].forEach(id => {
+      q(id).textContent = "-";
+    });
+    q("ace-name").textContent = "ACE Pro";
+    q("ace-fw").textContent = "-";
+    q("fw-ace-name").textContent = "ACE Pro";
+    q("fw-ace-ver").textContent = "-";
+    q("info-online").textContent = "-";
+    q("info-online-badge").className = "badge";
+    q("info-online-dot").className = "dot";
+  }
+}
+
+function tempRatio(cur, target) {
+  if (cur == null) return 0;
+  const max = target && target > 0 ? target : 100;
+  return Math.max(0, Math.min(100, Math.round((Number(cur) / Number(max)) * 100)));
+}
+
+function renderStatus(s, isMqtt) {
+  if (!s) return;
+  app.lastStatus = s;
+  if (s.nozzle_target != null) app.targets.nozzle = Number(s.nozzle_target) || 0;
+  if (s.bed_target != null) app.targets.bed = Number(s.bed_target) || 0;
+  if (s.chamber_target != null) app.targets.chamber = Number(s.chamber_target) || 0;
+  if (s.fan_model != null) app.targets.fan_model = Number(s.fan_model) || 0;
+  if (s.fan_aux != null) app.targets.fan_aux = Number(s.fan_aux) || 0;
+  if (s.fan_exhaust != null) app.targets.fan_exhaust = Number(s.fan_exhaust) || 0;
+  const chosen = app.printers.find(p => Number(p.id) === Number(app.selected));
+  const isOnline = !!chosen?.online;
+  const progress = Math.max(0, Math.min(100, Number(s.progress) || 0));
+  const rawState = String(s.state || "Idle");
+  const stateText = isOnline ? rawState : "Printer Offline";
+  const lower = stateText.toLowerCase();
+  const tone = !isOnline || lower.includes("offline") || lower.includes("err") || lower.includes("fail")
+    ? "danger"
+    : lower.includes("pause") || lower.includes("wait") || rawState === "Preparing"
+      ? "warn"
+      : lower.includes("print") || lower.includes("ready") || lower.includes("online")
+        ? "ok"
+        : "";
+  const isPaused = isOnline && lower.includes("pause");
+  const isPreparing = isOnline && rawState === "Preparing";
+  const isPrinting = isOnline && !isPaused && !isPreparing &&
+    (lower.includes("print") || lower.includes("heat") || lower.includes("run"));
+  const isActiveJob = isPrinting || isPaused || isPreparing;
+  const preview = q("job-preview");
+  const image = isActiveJob && s.thumbnail;
+  if (image && image.startsWith("data:image/png;base64,")) {
+    if (preview.getAttribute("src") !== image) {
+      preview.hidden = false;
+      preview.src = image;
+    }
+  } else {
+    preview.hidden = true;
+    preview.removeAttribute("src");
+  }
+  q("job-controls").style.display = isActiveJob ? "grid" : "none";
+  q("btn-pause").disabled = !isPrinting;
+  q("btn-resume").disabled = !isPaused;
+  q("btn-cancel").disabled = !isActiveJob;
+  q("progress-ring").style.setProperty("--p", isOnline ? progress : 0);
+  q("progress-text").textContent = (isOnline ? progress : 0) + "%";
+  q("job-state").textContent = t(stateText);
+  q("job-badge").className = "badge " + tone;
+  q("job-badge-dot").className = "dot " + (tone === "ok" ? "online" : tone === "danger" ? "offline" : tone);
+  q("job-badge-text").textContent = t(isActiveJob ? "Active job" : isOnline ? rawState : "Disconnected");
+  q("job-file").textContent = t(isOnline ? (s.file || "No active print") : "Printer is offline");
+  const detailParts = [];
+  if (isOnline && s.total_layers > 0) {
+    detailParts.push((russian ? "Слой " : "Layer ") + (s.curr_layer != null ? s.curr_layer : 0) + "/" + s.total_layers);
+  }
+  if (isOnline && s.remain_min > 0) {
+    const h = Math.floor(s.remain_min / 60);
+    const m = s.remain_min % 60;
+    detailParts.push((russian ? "Осталось " : "Left ") + (h ? h + (russian?" ч ":"h ") : "") + m + (russian?" мин":"m"));
+    const eta = new Date(Date.now() + s.remain_min * 60000);
+    detailParts.push((russian?"К ":"ETA ") + eta.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }));
+  }
+  const detailsEl = q("job-details");
+  if (detailsEl) {
+    detailsEl.textContent = detailParts.join(" • ");
+    detailsEl.style.display = detailParts.length ? "block" : "none";
+  }
+  if (s.light_on != null) {
+    app.lightOn = !!s.light_on;
+  }
+  if (q("light-switch")) {
+    q("light-switch").disabled = !isOnline;
+    q("light-switch").classList.toggle("on", !!app.lightOn);
+    setText("light-state", isOnline ? (app.lightOn ? "On" : "Off") : "--");
+  }
+  if (s.speed_mode != null) {
+    app.speedMode = Number(s.speed_mode);
+    document.querySelectorAll("#speed-mode-group .step-btn").forEach(btn => {
+      btn.classList.toggle("active", Number(btn.getAttribute("data-speed")) === app.speedMode);
+    });
+  }
+  if (!app.editingInline) {
+    setText("temp-nozzle", isOnline && s.nozzle != null ? s.nozzle + "°C" : "--°C");
+    setText("temp-nozzle-target", "/" + (isOnline && s.nozzle_target != null ? s.nozzle_target + "°C" : "--"));
+    q("bar-nozzle").style.width = isOnline ? tempRatio(s.nozzle, s.nozzle_target) + "%" : "0%";
+    setText("temp-bed", isOnline && s.bed != null ? s.bed + "°C" : "--°C");
+    setText("temp-bed-target", "/" + (isOnline && s.bed_target != null ? s.bed_target + "°C" : "--"));
+    q("bar-bed").style.width = isOnline ? tempRatio(s.bed, s.bed_target) + "%" : "0%";
+    setText("fan-model", isOnline ? (app.targets.fan_model || 0) + "%" : "--");
+    setText("fan-aux", isOnline ? (app.targets.fan_aux || 0) + "%" : "--");
+    setText("fan-exhaust", isOnline ? (app.targets.fan_exhaust || 0) + "%" : "--");
+  }
+  if (Array.isArray(s.slots) && s.slots.length) {
+    app.slots = s.slots;
+    renderMaterials();
+  }
+  if (s.drying && typeof s.drying === "object") {
+    const mergedDry = Object.assign({}, app.drying, s.drying);
+    if (s.drying.cur == null && app.drying.cur != null) mergedDry.cur = app.drying.cur;
+    app.drying = mergedDry;
+    renderMaterials();
+  }
+  if (s.external_spool && typeof s.external_spool === "object") {
+    app.externalSpool = s.external_spool;
+    renderMaterials();
+  }
+  q("last-update").textContent = (russian ? "Обновлено " : "Updated ") + new Date().toLocaleTimeString();
+  if (isOnline && isMqtt) {
+    q("mqtt-dot").className = "dot online";
+    q("mqtt-label").textContent = "MQTT live";
+    q("info-telemetry").textContent = "MQTT live";
+  } else if (isOnline) {
+    q("mqtt-dot").className = "dot online";
+    q("mqtt-label").textContent = "Cloud · HTTPS";
+    q("info-telemetry").textContent = "Cloud · HTTPS";
+  }
+}
+
+const samples = [];
+function plotTemperatures() {
+  const canvas = q("plot"), w = canvas.clientWidth, h = canvas.clientHeight;
+  if (!w || !h) return;
+  const scale = window.devicePixelRatio || 1;
+  canvas.width = w * scale; canvas.height = h * scale;
+  const ctx = canvas.getContext("2d");
+  ctx.scale(scale,scale);
+  const now = Date.now(), from = now - 600000;
+  while (samples.length && samples[0].at < from) samples.shift();
+  const max = Math.max(40, ...samples.map(s => Math.ceil(Math.max(s.nozzle||0,s.bed||0)/20)*20));
+  const y = value => h-9-value/max*(h-18);
+  ctx.font = "12px system-ui";
+  ctx.fillStyle = getComputedStyle(q("connection-note")).color;
+  for(let i=0;i<=4;i++){
+    const value=i*max/4;
+    ctx.fillText(value+"°",0,y(value)+4);
+    ctx.globalAlpha=.22; ctx.fillRect(34,y(value),w-38,1); ctx.globalAlpha=1;
+  }
+  for(const key of ["nozzle","bed"]){
+    const label = q("legend-"+key);
+    const last = samples[samples.length-1]?.[key];
+    label.textContent=t(key==="bed"?"Hotbed":"Nozzle")+"  "+(last==null?"—":last+"°C");
+    ctx.fillStyle=ctx.strokeStyle=getComputedStyle(label).color;
+    ctx.lineWidth=2;
+    let prev=null;
+    ctx.beginPath();
+    for(const sample of samples) {
+      if(sample[key]==null) {prev=null;continue;}
+      const x=34+(sample.at-from)/600000*(w-40);
+      const top=y(sample[key]);
+      if(!prev || sample.at-prev.at>20000) ctx.moveTo(x,top);
+      else ctx.lineTo(x,top);
+      prev={x,top,at:sample.at};
+    }
+    ctx.stroke();
+    if(prev){ctx.beginPath();ctx.arc(prev.x,prev.top,4,0,Math.PI*2);ctx.fill();}
+  }
+}
+new ResizeObserver(plotTemperatures).observe(q("plot"));
+
+function showTransport(){
+  const age = Date.now() - app.lastAt;
+  const stale = age >= 20000;
+  const name = !app.lastAt ? "Checking status" : stale ? "No fresh data" : app.live ? "MQTT live" : "Cloud · HTTPS";
+  const printer = app.printers.find(p=>Number(p.id)===app.selected);
+  if(!printer || !printer.online){
+    q("connection").textContent=t(printer?"Printer is offline":"No printer selected");
+    q("connection-note").textContent="";
+    return;
+  }
+  q("connection").textContent = t(name);
+  const reason = {
+    no_cert:"TLS rejected without a client certificate",cert_load:"Cannot load certificate files",
+    verify:"Server certificate verification failed",tls:"TLS unavailable",retry:"Reconnecting",
+    subscribed:"Connected, awaiting data",off:"Disabled"
+  };
+  q("connection-note").textContent = app.live && !stale
+    ? (russian ? "Сверка с облаком раз в минуту" : "Cloud sync every minute")
+    : (russian ? "Опрос каждые 5 с" : "Polling every 5 s") + " · MQTT: " + t(reason[app.transport] || "Connecting");
+  if (stale) {
+    q("mqtt-label").textContent = q("info-telemetry").textContent = t(name);
+    q("mqtt-dot").className = "dot warn";
+  }
+}
+
+function resetDevice() {
+  clearRepeat();
+  app.axisPending = false;
+  samples.length=0;
+  app.motion=false;
+  app.lastAt=0;
+  app.live=false;
+  app.transport="off";
+  app.lightOn=false;
+  app.speedMode=null;
+  app.targets={};
+  app.slots=[];
+  app.externalSpool={type:"Empty",color:""};
+  app.drying={on:false,cur:null,target:55,hours:8,preset:"PETG"};
+  app.editingInline=false;
+  document.querySelectorAll(".modal-backdrop.open").forEach(el=>el.classList.remove("open"));
+  document.querySelectorAll("#speed-mode-group .step-btn").forEach(el=>el.classList.remove("active"));
+  disarmCancel();
+  renderStatus({state:"Checking status",file:"—"},false);
+  app.lastStatus=null;
+  q("last-update").textContent="—";
+  updateMotion();
+  plotTemperatures();
+  showTransport();
+}
+
+orca.onMessage(d => {
+  if (!d || typeof d !== "object") return;
+  if (d.device_id && Number(d.device_id) !== Number(app.selected)) return;
+  if (window.__anysharikAuthGate) window.__anysharikAuthGate(d);
+  if (d.camera_credentials) startCamera(d.camera_credentials, d.device_id);
+  if (d.camera_answer) finishCamera(d.camera_answer);
+  if (d.auth !== undefined) app.auth = !!d.auth;
+  if (d.email !== undefined) app.email = d.email || "";
+  const changed = d.selected !== undefined && Number(d.selected) !== app.selected;
+  if (d.selected !== undefined) app.selected = Number(d.selected) || 0;
+  if (d.printers !== undefined) app.printers = Array.isArray(d.printers) ? d.printers : [];
+  if (changed || d.auth === false) { stopCamera(); resetDevice(); }
+  const chosen = app.printers.find(p => Number(p.id) === Number(app.selected));
+  if (chosen && d.online != null) chosen.online = d.online;
+  if (chosen && d.has_ace != null) chosen.has_ace = d.has_ace;
+  renderAuth();
+  renderPrinters();
+  renderMaterials();
+  if (d.error || d.axis_sent) app.axisPending=false;
+  if (d.error) app.motion=false;
+  if (d.status) {
+    app.lastAt=Date.now();
+    app.live=!!d.mqtt;
+    if (d.mqtt_state) app.transport=d.mqtt_state;
+    if (d.motion !== undefined) {
+      app.motion=d.motion;
+      app.motionAt=app.lastAt;
+    }
+    if (!chosen?.online || !["Idle","Ready"].includes(d.status.state) || d.status.progress > 0) app.motion=false;
+    if (chosen?.online && (d.status.nozzle!=null || d.status.bed!=null)) {
+      const sample={at:app.lastAt,nozzle:d.status.nozzle,bed:d.status.bed};
+      if(samples.length && app.lastAt-samples[samples.length-1].at < 1000) samples.pop();
+      samples.push(sample);
+    }
+    renderStatus(d.status,app.live);
+    plotTemperatures();
+    showTransport();
+  }
+  updateMotion();
+  if (!d.status && d.mqtt === false && chosen && chosen.online) {
+    q("mqtt-dot").className = "dot warn";
+    q("mqtt-label").textContent = "MQTT connecting";
+    q("info-telemetry").textContent = "Connecting";
+  }
+  if (russian) translateLabels();
+  if (d.message !== undefined) {
+    showBanner(t(d.message), d.error ? "error" : "ok");
+  }
+});
+
+let cameraPc=null,cameraCredentials=null,cameraSid=null;
+function toggleCamera(){
+  if(cameraPc){stopCamera();return}
+  q("camera-state").textContent=t("Connecting");
+  orca.postMessage({action:"camera_open",device_id:app.selected});
+}
+async function startCamera(credentials,deviceId){
+  try{
+    cameraCredentials=credentials; cameraSid=String(deviceId)+"-"+Date.now();
+    q("camera-button").classList.add("cam-overlay");
+    cameraPc=new RTCPeerConnection({iceServers:[]});
+    cameraPc.addTransceiver("video",{direction:"recvonly"});
+    cameraPc.ontrack=e=>{q("camera-video").srcObject=e.streams[0];q("camera-video").hidden=false;q("camera-state").textContent="Live";q("camera-button").classList.add("stop");q("camera-button").title=t("Stop camera")};
+    const offer=await cameraPc.createOffer(); await cameraPc.setLocalDescription(offer);
+    await new Promise(resolve=>{if(cameraPc.iceGatheringState==="complete")resolve();else cameraPc.addEventListener("icegatheringstatechange",()=>{if(cameraPc.iceGatheringState==="complete")resolve()},{once:false})});
+    const sdp=cameraPc.localDescription.sdp;
+    const candidates=sdp.split("\\r\\n").filter(line=>line.startsWith("a=candidate:")).map(line=>line.slice(2));
+    orca.postMessage({action:"camera_offer",device_id:deviceId,session_id:cameraSid,credentials,sdp,candidates});
+  }catch(e){stopCamera();q("camera-state").textContent=String(e)}
+}
+async function finishCamera(answer){
+  try{await cameraPc.setRemoteDescription({type:"answer",sdp:answer});q("camera-state").textContent=t("Connecting")}
+  catch(e){q("camera-state").textContent=String(e);stopCamera()}
+  finally{cameraCredentials=null}
+}
+function stopCamera(){if(cameraPc&&cameraSid)orca.postMessage({action:"camera_close",device_id:app.selected,session_id:cameraSid});if(cameraPc){cameraPc.close();cameraPc=null}cameraCredentials=null;q("camera-video").srcObject=null;q("camera-video").hidden=true;q("camera-button").classList.remove("stop");q("camera-button").title=t("Start camera");q("camera-state").textContent=t("Camera stopped")}
+function toggleCameraFullscreen(){const stage=q("camera-video").parentElement;if(document.fullscreenElement)document.exitFullscreen();else stage.requestFullscreen?.()}
+window.addEventListener("beforeunload",stopCamera);
+
+const dashboard = document.querySelector(".layout");
+function fitDashboard(){
+  const width=dashboard.offsetWidth,height=dashboard.offsetHeight;
+  if(!width||!height)return;
+  const scale=Math.min(1,window.innerWidth/width,window.innerHeight/height);
+  dashboard.style.transformOrigin="top center";
+  dashboard.style.transform=scale<1?`scale(${scale})`:"";
+}
+new ResizeObserver(fitDashboard).observe(dashboard);
+window.addEventListener("resize",fitDashboard);
+fitDashboard();
+
+setInterval(() => {
+  if (app.auth && app.selected) {
+    plotTemperatures();
+    showTransport();
+    updateMotion();
+    orca.postMessage({ action: "poll_status" });
+  }
+}, 5000);
+</script>
+<div id="auth-gate" style="position:fixed;inset:0;background:rgba(15,15,15,.96);display:grid;place-items:center;z-index:1000">
+  <div style="width:min(420px,calc(100vw - 40px));background:var(--bg);border:1px solid var(--border);border-radius:10px;padding:24px;text-align:center">
+    <h2 style="margin:0 0 12px;font-size:17px">Sign in to Anycubic Cloud</h2>
+    <p id="auth-gate-text" style="color:var(--muted);line-height:1.5;margin:0 0 20px">Sign in is required before you can use printer controls.</p>
+    <button id="auth-gate-button" class="primary">Sign in</button>
+  </div>
+</div>
+<script>
+(function(){
+  const gate=document.getElementById("auth-gate"),button=document.getElementById("auth-gate-button"),text=document.getElementById("auth-gate-text");
+  function show(error){gate.style.display="grid";button.disabled=false;text.textContent=t(error||"Sign in is required before you can use printer controls.")}
+  button.onclick=function(){button.disabled=true;text.textContent=t("Waiting for the official Anycubic sign-in window...");orca.postMessage({action:"login"})};
+  window.__anysharikAuthGate=function(data){if(data.auth===true){gate.style.display="none"}else if(data.auth===false){show(data.message||data.error)}};
+  show();
+  translateLabels();
+  updateMotion();
+  orca.postMessage({action:"load"});
+})();
+</script>
+</body>
+</html>"""

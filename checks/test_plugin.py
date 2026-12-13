@@ -1,0 +1,626 @@
+import io
+import os
+import json
+import ssl
+import sys
+import time
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+from types import SimpleNamespace as Params
+from unittest.mock import Mock, patch
+
+package_root = Path(os.environ.get("ANYSHARIK_TEST_ROOT", Path(__file__).resolve().parents[1] / "anysharik_cloud"))
+sys.path.insert(0, str(package_root))
+sys.modules["orca"] = Params(base=object, plugin=lambda cls: cls,
+                            pages=Params(PagesPluginCapabilityBase=object),
+                            printer_agent=Params(PrinterAgentBase=object))
+from anysharik_cloud import cloud_api as api, cloud_mqtt as mqtt, storage, plugin as p
+
+
+class LoginWindowTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.profile = Path(tmp.name) / "profile"
+        self.process = Mock()
+        self.process.poll.return_value = 0
+        self.connection = Mock()
+        self.clock = 0
+        for mocked in (
+            patch.object(p, "LOGIN_PROFILE_DIR", self.profile),
+            patch.object(p, "_browser_paths", return_value=["browser"]),
+            patch.object(p.socket, "create_connection", side_effect=ConnectionRefusedError),
+            patch.object(p.subprocess, "Popen", return_value=self.process),
+            patch.object(p.http.client, "HTTPConnection", return_value=self.connection),
+            patch.object(p.time, "monotonic", lambda: self.clock),
+            patch.object(p.time, "sleep", self.advance),
+        ):
+            mocked.start()
+            self.addCleanup(mocked.stop)
+
+    def advance(self, seconds):
+        self.clock += seconds
+
+    def test_launcher_exits_but_browser_stays_open(self):
+        def respond():
+            if self.clock < 2 or 20 <= self.clock < 21 or self.clock >= 45:
+                raise ConnectionRefusedError
+            return io.BytesIO(b'[{"type":"page"}]')
+
+        self.connection.getresponse.side_effect = respond
+        with self.assertRaisesRegex(p.CloudError, "closed"):
+            p._login_browser()
+        self.assertGreaterEqual(self.clock, 45)
+        self.assertLess(self.clock, 55)
+        self.assertFalse(self.profile.exists())
+
+    def test_browser_never_started(self):
+        self.connection.getresponse.side_effect = ConnectionRefusedError
+        with self.assertRaisesRegex(p.CloudError, "start"):
+            p._login_browser()
+        self.assertLess(self.clock, 30)
+
+    def test_live_window_gets_full_sign_in_time(self):
+        with patch.object(p, "_login_pages", return_value=[{"type": "page"}]):
+            with self.assertRaisesRegex(p.CloudError, "timed out"):
+                p._login_browser()
+        self.assertEqual(self.clock, 300)
+        self.assertTrue(self.profile.exists())
+
+
+class PluginTests(unittest.TestCase):
+    def setUp(self):
+        self.state = dict(token="test", email="fake", printer_id=1)
+        self.api = Mock()
+        mocks = patch.multiple(p, load_state=self.state.copy, save_state=self.state.update,
+                               CloudApi=Mock(return_value=self.api), MqttTelemetry=Mock())
+        mocks.start()
+        self.addCleanup(mocks.stop)
+        self.agent = p.CloudAgent()
+        self.page = Mock()
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.path = Path(tmp.name) / "job.3mf"
+        with zipfile.ZipFile(self.path, "w") as z:
+            for i in (10, 1):
+                z.writestr(f"Metadata/plate_{i}.gcode", str(i))
+
+    def test_exact_plate(self):
+        path, tmp = p.extract_gcode(self.path, 1)
+        self.addCleanup(tmp.unlink)
+        self.assertEqual(path.read_text(), "1")
+
+    def test_print_name_survives_orca_plate_extraction(self):
+        path, tmp = p.extract_gcode(self.path, 1, project_name="folder/3DBenchy")
+        self.addCleanup(tmp.unlink)
+        self.assertEqual(p._normalize_status({"project": {"name": path.stem}})["file"], "3DBenchy")
+
+    def test_online_printer_reports_job_lifecycle(self):
+        project = {"name": "3DBenchy", "task_id": 12, "print_status": 9, "progress": 0, "pause": 0}
+        raw = {"device_status": 1, "is_printing": 2, "project": project, "progress": 0}
+        self.assertEqual(p._normalize_status(raw)["state"], "Preparing")
+        project.update(print_status=1, progress=36)
+        status = p._normalize_status(raw)
+        self.assertEqual((status["state"], status["progress"], status["file"]), ("Printing", 36, "3DBenchy"))
+        project["pause"] = 1
+        self.assertEqual(p._normalize_status(raw)["state"], "Paused")
+        for code, state in [(2, "Completed"), (3, "Stopped")]:
+            project["print_status"] = code
+            self.assertEqual(p._normalize_status(raw)["state"], state)
+        raw["project"] = None
+        self.assertEqual(p._normalize_status(raw)["state"], "Ready")
+
+    def test_preview_is_scoped_to_job_and_failure_keeps_progress(self):
+        raw = {"device_status": 1, "project": {"task_id": 1, "print_status": 1,
+                                              "progress": 23, "img": "https://example.com/a.png"}}
+        with patch.object(p, "project_thumbnail", side_effect=["preview", TimeoutError()]) as fetch:
+            self.assertEqual(self.agent._page_status(1, raw)["thumbnail"], "preview")
+            self.assertEqual(self.agent._page_status(1, raw, fetch=False)["thumbnail"], "preview")
+            self.assertNotIn("thumbnail", self.agent._page_status(2, raw, fetch=False))
+            raw["project"]["img"] += "?renewed"
+            self.assertEqual(self.agent._page_status(1, raw)["thumbnail"], "preview")
+            raw["project"]["task_id"] = 2
+            for _ in range(2):
+                status = self.agent._page_status(1, raw)
+                self.assertNotIn("thumbnail", status)
+                self.assertEqual(status["progress"], 23)
+            self.assertEqual(fetch.call_count, 2)
+            self.assertNotIn("thumbnail", self.agent._page_status(1, {"device_status": 1}))
+
+    def test_preview_only_loads_bounded_png_from_slice_host(self):
+        url = "https://cloud-slice-prod.s3.us-east-2.amazonaws.com/a.png"
+        with patch.object(api.urllib.request, "build_opener") as build:
+            self.assertFalse(api.project_thumbnail("https://example.com/a.png"))
+            build.assert_not_called()
+            png = b"\x89PNG\r\n\x1a\n"
+            build.return_value.open.side_effect = [io.BytesIO(b"html"), io.BytesIO(png + bytes(262144)), io.BytesIO(png)]
+            self.assertFalse(api.project_thumbnail(url))
+            self.assertFalse(api.project_thumbnail(url))
+            self.assertTrue(api.project_thumbnail(url).startswith("data:image/png;base64,"))
+
+    def test_missing_plate(self):
+        with self.assertRaises(p.CloudError):
+            _, tmp = p.extract_gcode(self.path, 2)
+            self.addCleanup(tmp.unlink)
+
+    def test_local_print_requires_explicit_device(self):
+        result = self.agent.start_local_print(Params(filename="job.gcode"), None, lambda: True)
+        self.api.upload_and_print.assert_not_called()
+        self.assertEqual(result, -7002)
+
+    def test_discovered_printer_prints_selected_plate_once_through_cloud(self):
+        params = Params(dev_id="1", filename=self.path, plate_index=10)
+        def upload(pid, path, start, *args, **kwargs):
+            self.assertEqual((pid, path.read_bytes(), start), (1, b"10", True))
+        self.api.upload_and_print.side_effect = upload
+        self.assertEqual(self.agent.start_local_print(params, None, None), 0)
+        self.api.upload_and_print.assert_called_once()
+
+    def test_cloud_send_verification_does_not_upload(self):
+        result = self.agent.start_send_gcode_to_sdcard(
+            Params(project_name="verify_job"), None, None, None)
+        self.api.upload_and_print.assert_not_called()
+        self.assertEqual(result, 0)
+
+    def test_ssdp_matches_orca_local_machine_filter(self):
+        self.api.printers.return_value = [{"id": 1, "name": "My Kobra S1", "model": "Anycubic Kobra S1"}]
+        callback = Mock()
+        self.agent.callbacks["ssdp"] = callback
+        self.agent.refresh()
+        message = json.loads(callback.call_args.args[0])
+        self.assertEqual(message["connect_type"], "lan")
+        self.assertEqual(message["bind_state"], "free")
+        self.assertEqual(message["dev_ip"], "cloud-universe.anycubic.com")
+
+    def test_print_agent_uses_slicer_cloud_api_identity(self):
+        headers = api.CloudApi()._headers()
+        self.assertEqual(headers["XX-Device-Type"], "pcf")
+        self.assertEqual(headers["XX-Version"], "2.0.0.3")
+        self.assertEqual(headers["XX-IS-CN"], "0")
+
+    def test_change_device(self):
+        self.agent._start_mqtt({"id": 1})
+        callback = p.MqttTelemetry.call_args.args[-1]
+        self.agent.select(2)
+        callback({"source": 1})
+        self.assertNotIn(2, self.agent._status_cache)
+
+    def test_missing_material(self):
+        with self.assertRaises(p.CloudError):
+            p._build_anycubic_print_options(Params(ams_mapping=[0]), None)
+
+    def test_timeout_preserves_login(self):
+        self.api.profile.side_effect = p.CloudError("timeout")
+        self.agent.refresh_page(self.page)
+        self.assertEqual(self.state["token"], "test")
+        self.assertTrue(self.page.post_message.call_args.args[0]["error"])
+
+    def test_ace_mapping(self):
+        status = {"multi_color_box": [{"slots": [{"type": "PETG", "color": [10, 20, 30]}]}]}
+        _, info = p._build_anycubic_print_options(Params(ams_mapping=[0]), status)
+        slot = info["ams_box_mapping"][0]
+        self.assertEqual(slot["material_type"], "PETG")
+        self.assertEqual(slot["ams_color"], [10, 20, 30])
+
+    def test_auth_expiry(self):
+        self.api.printers.side_effect = p.AuthError("expired")
+        self.agent.refresh_page(self.page)
+        self.assertFalse(self.state["token"])
+        self.assertFalse(self.page.post_message.call_args.args[0]["auth"])
+
+    def test_recent_telemetry_and_fallback(self):
+        self.api.printers.return_value = [{"id": 1}]
+        self.api.status.return_value = {"progress": 5}
+        p.MqttTelemetry.side_effect = mqtt.MqttTelemetry
+        with patch.object(mqtt.MqttTelemetry, "start", lambda client: setattr(client, "thread", Mock())):
+            self.agent.refresh_page(self.page)
+            self.agent.refresh_page(self.page)
+        p.MqttTelemetry.assert_called_once()
+        self.agent.mqtt.on_state({"progress": 10})
+        self.api.status.reset_mock()
+        self.agent._last_http -= 10
+        self.agent.poll_status_for_page(self.page, periodic=True)
+        self.api.status.assert_not_called()
+        self.agent._last_mqtt -= 20
+        self.agent.poll_status_for_page(self.page, periodic=True)
+        self.api.status.assert_called_once_with(1)
+        self.agent._last_mqtt = time.monotonic()
+        self.agent._last_http -= 61
+        self.agent.poll_status_for_page(self.page, periodic=True)
+        self.assertEqual(self.api.status.call_count, 2)
+
+    def test_queued_poll_coalesces(self):
+        page = p.CloudPage()
+        page.post_message = Mock()
+        self.agent._poll_worker = Mock()
+        for _ in range(2):
+            page.on_message({"action": "poll_status"})
+        submit = self.agent._poll_worker.submit
+        submit.assert_called_once()
+        fn, *args = submit.call_args.args
+        self.api.status.return_value = {}
+        fn(*args)
+        self.assertFalse(self.agent._pending)
+        self.api.status.assert_called_once()
+
+    def test_missing_device_does_not_retarget(self):
+        self.api.printers.return_value = [{"id": 2}]
+        self.agent.refresh_page(self.page)
+        self.assertEqual(self.agent.selected, 0)
+        self.api.status.assert_not_called()
+
+    def test_storage_roundtrip(self):
+        path = self.path.with_name("state.json")
+        with patch.object(storage, "STATE_FILE", path), patch.object(storage, "ROOT", path.parent), \
+                patch.object(storage, "_volatile_token", ""):
+            if sys.platform == "win32":
+                path.write_text(json.dumps(self.state))
+                self.assertEqual(storage.load_state(), self.state)
+                storage.save_state(self.state)
+                self.assertNotIn("token", json.loads(path.read_text()))
+                self.assertEqual(storage.load_state(), self.state)
+            else:
+                path.write_text(json.dumps(self.state))
+                self.assertEqual(storage.load_state()["token"], "")
+                self.assertNotIn("token", json.loads(path.read_text()))
+                storage.save_state(self.state)
+                self.assertEqual(storage.load_state(), self.state)
+                self.assertNotIn("token", json.loads(path.read_text()))
+            with patch.object(storage.os, "replace", side_effect=OSError):
+                with self.assertRaises(OSError):
+                    storage.save_state({})
+            self.assertEqual(storage.load_state(), self.state)
+
+    def test_nonwindows_plaintext_session_is_discarded_then_kept_in_memory(self):
+        path = self.path.with_name("state.json")
+        with patch.object(storage, "STATE_FILE", path), patch.object(storage, "ROOT", path.parent), \
+                patch.object(storage.sys, "platform", "darwin"), \
+                patch.object(storage, "_volatile_token", ""):
+            path.write_text(json.dumps(self.state))
+            self.assertEqual(storage.load_state(), {"token": "", "email": "fake", "printer_id": 1})
+            self.assertNotIn("token", json.loads(path.read_text()))
+
+            storage.save_state(self.state)
+            self.assertEqual(storage.load_state(), self.state)
+            self.assertNotIn("token", json.loads(path.read_text()))
+
+    def test_nonwindows_legacy_plaintext_session_is_removed(self):
+        root = self.path.with_name("plugin-root")
+        legacy = root / "state.json"
+        current = root.parent / "anysharik_cloud_data" / "state.json"
+        legacy.parent.mkdir(parents=True)
+        legacy.write_text(json.dumps(self.state))
+        with patch.object(storage, "STATE_FILE", current), patch.object(storage, "ROOT", root), \
+                patch.object(storage.sys, "platform", "linux"), \
+                patch.object(storage, "_volatile_token", ""):
+            self.assertEqual(storage.load_state(), {"token": "", "email": "fake", "printer_id": 1})
+            self.assertFalse(legacy.exists())
+            self.assertNotIn("token", json.loads(current.read_text()))
+
+    def test_stream_and_cancellation(self):
+        path = self.path.with_suffix(".gcode")
+        path.write_bytes(b"x" * (2 * 1024 * 1024 + 17))
+        for stop in (None, 50, 95):
+            client = api.CloudApi()
+            client.request = Mock(side_effect=[
+                {"data": {"id": 1, "preSignUrl": "https://example.invalid/upload"}},
+                {"data": {"id": 2}}, {"code": 1},
+                {"code": 1, "data": [{"id": 3, "printer_id": 1,
+                                      "gcode_name": path.stem, "print_status": 5}]},
+                {},
+            ])
+            client.status = Mock(return_value={"id": 1, "device_status": 1, "is_printing": 1})
+            progress = []
+            sizes = []
+
+            def put(req, **kwargs):
+                self.assertEqual(int(req.get_header("Content-length")), path.stat().st_size)
+                sizes.extend(len(chunk) for chunk in req.data)
+                return io.BytesIO()
+
+            with patch.object(api.urllib.request, "urlopen", put):
+                try:
+                    client.upload_and_print(1, path, progress=lambda n, _: progress.append(n),
+                                            cancel=lambda: bool(stop and progress and progress[-1] >= stop))
+                except api.CloudError as exc:
+                    self.assertIsNotNone(stop)
+                    self.assertIn("cancelled", str(exc))
+            actions = [c.args[1].split("/")[-1] for c in client.request.call_args_list]
+            self.assertLessEqual(max(sizes), 1024 * 1024)
+            if stop:
+                self.assertNotIn("sendOrder", actions)
+                self.assertEqual(actions[-1], "unlockStorageSpace")
+            else:
+                self.assertEqual(actions[-3:], ["sendOrder", "getProjects", "unlockStorageSpace"])
+                self.assertEqual(sum(sizes), path.stat().st_size)
+                self.assertEqual(progress[-1], 100)
+                order = next(call.args[2] for call in client.request.call_args_list
+                             if call.args[1].endswith("sendOrder"))
+                self.assertEqual(order["data"]["is_delete_file"], 0)
+                self.assertEqual(order["data"]["template_id"], 0)
+
+    def test_printer_rejection_is_reported_after_cloud_accepts_order(self):
+        path = self.path.with_suffix(".gcode")
+        path.write_bytes(b"gcode")
+        client = api.CloudApi()
+        client.status = Mock(return_value={"id": 1, "device_status": 1, "is_printing": 1})
+        client.request = Mock(side_effect=[
+            {"data": {"id": 1, "preSignUrl": "https://example.invalid/upload"}},
+            {"data": {"id": 2}}, {"code": 1},
+            {"code": 1, "data": [{"id": 3, "printer_id": 1, "gcode_name": path.stem,
+                                   "print_status": 3, "reason": 10537}]},
+            {},
+        ])
+        with patch.object(api.urllib.request, "urlopen", return_value=io.BytesIO()):
+            with self.assertRaisesRegex(api.CloudError, "nozzle size mismatch"):
+                client.upload_and_print(1, path)
+        unlock = client.request.call_args_list[-1].args[2]
+        self.assertEqual(unlock["is_delete_cos"], 0)
+
+    def test_print_upload_requires_an_idle_printer(self):
+        path = self.path.with_suffix(".gcode")
+        path.write_bytes(b"gcode")
+        client = api.CloudApi()
+        client.status = Mock(return_value={"id": 1, "device_status": 1, "is_printing": 2})
+        client.request = Mock()
+        with self.assertRaisesRegex(api.CloudError, "online and idle"):
+            client.upload_and_print(1, path)
+        client.request.assert_not_called()
+
+    def test_print_ack_matches_decimal_filename_without_extension(self):
+        client = api.CloudApi()
+        client.request = Mock(return_value={"data": [{
+            "id": 12345, "printer_id": 1,
+            "gcode_name": "0.6OrcaCube_v2_PETG_28m38s", "print_status": 6,
+        }]})
+        job = client._wait_for_print(1, Path("0.6OrcaCube_v2_PETG_28m38s.gcode"))
+        self.assertEqual(job["id"], 12345)
+        self.assertEqual(job["print_status"], 6)
+        client.request.assert_called_once()
+
+    def test_api_code_zero_is_a_cloud_error(self):
+        response = io.BytesIO(json.dumps({"code": 0, "msg": "No slicer found"}).encode())
+        with patch.object(api.urllib.request, "urlopen", return_value=response):
+            with self.assertRaisesRegex(api.CloudError, "No slicer found"):
+                api.CloudApi().profile()
+
+    def test_cloud_error_codes(self):
+        for code, error in [(10001, api.AuthError), (500, api.CloudError)]:
+            response = io.BytesIO(json.dumps({"code": code}).encode())
+            with patch.object(api.urllib.request, "urlopen", return_value=response):
+                with self.assertRaises(error) as result:
+                    api.CloudApi().profile()
+                self.assertIs(type(result.exception), error)
+
+    def test_mqtt_packet(self):
+        payload = b"x" * 200
+        sock = Mock()
+        sock.recv = io.BytesIO(b"0" + mqtt._remaining(len(payload)) + payload).read
+        self.assertEqual(mqtt._packet(sock), (3, payload))
+        sock.recv = io.BytesIO(b"0" + b"\xff" * 4).read
+        with self.assertRaises(ConnectionError):
+            mqtt._packet(sock)
+
+    def test_queued_command_is_bound_to_displayed_device(self):
+        page = p.CloudPage()
+        page.post_message = Mock()
+        self.agent._ui_worker = Mock()
+        page.on_message({"action": "pause", "device_id": 1})
+        fn, *args = self.agent._ui_worker.submit.call_args.args
+        self.agent.select(2)
+        fn(*args)
+        self.api.control.assert_not_called()
+        self.assertTrue(page.post_message.call_args.args[0]["error"])
+
+    def test_cloud_print_does_not_switch_monitor(self):
+        params = Params(filename="job.gcode", dev_id="2", ams_mapping="[]")
+        result = self.agent.start_print(params, None, None, None)
+        self.assertEqual(result, 0)
+        self.assertEqual(self.agent.selected, 1)
+        self.assertEqual(self.api.upload_and_print.call_args.args[0], 2)
+        self.api.status.assert_not_called()
+
+    def test_bad_archive(self):
+        self.path.write_bytes(b"not an archive")
+        result = self.agent.start_print(Params(filename=self.path), None, None, None)
+        self.assertNotEqual(result, 0)
+        self.api.upload_and_print.assert_not_called()
+
+    def test_expired_cache_not_returned(self):
+        self.agent._status_cache[1] = (time.monotonic() - 60, {"progress": 10})
+        self.api.status.side_effect = p.CloudError("timeout")
+        self.assertIsNone(self.agent._fetch_printer_status(1)[1])
+
+    def test_mqtt_and_api_primitives(self):
+        self.assertEqual(len(mqtt._rsa_encrypt(b"test")), 256)
+        headers = api.CloudApi("example")._headers()
+        self.assertIn("example", headers.values())
+        self.assertTrue(api._ssl_context().check_hostname)
+
+    def test_package_registration(self):
+        self.assertEqual(Path(p.__file__).resolve().parents[1], package_root.resolve())
+        self.assertIn("orca.onMessage", p.CloudPage().get_ui())
+        registered = []
+        requests = []
+
+        def permissions(*, fs_readwrite, network_http, network_socket, process, threading):
+            self.assertTrue(threading)
+            self.assertIn("mqtt-universe.anycubic.com", network_socket)
+            self.assertIn("https://cloud-universe.anycubic.com", network_http)
+            self.assertIn(str(p.DATA_DIR / "*"), fs_readwrite)
+            requests.append(process)
+
+        with patch.multiple(p.orca, create=True, request_permissions=permissions,
+                            register_capability=registered.append), patch.object(p.sys, "platform", "linux"), \
+                patch.object(p.shutil, "which", lambda name: "/bin/chromium" if name == "chromium" else None):
+            p.AnySharikPlugin().register_capabilities()
+            self.assertEqual(requests, [[p.shlex.join(p._login_browser_command("/bin/chromium", p.LOGIN_PROFILE_DIR)),
+                                         "/bin/chromium https://cloud-universe.anycubic.com/"]])
+        self.assertEqual(registered, [p.CloudAgent, p.CloudPage])
+
+    def test_temperature_history_is_standalone_and_always_visible(self):
+        ui = p.CloudPage().get_ui()
+        self.assertIn(
+            '\n    </div>\n    <section class="card temperature-history" id="temperature-history">',
+            ui,
+        )
+        self.assertIn('<canvas id="plot"></canvas>', ui)
+        self.assertNotIn('class="camera-history"', ui)
+        self.assertNotIn('q("history")', ui)
+
+    def test_dashboard_scales_to_window_without_page_scrolling(self):
+        ui = p.CloudPage().get_ui()
+        self.assertIn("html, body {", ui)
+        self.assertIn("overflow: hidden;", ui)
+        self.assertIn("window.innerHeight/height", ui)
+        self.assertIn('dashboard.style.transform=scale<1?`scale(${scale})`:"";', ui)
+        self.assertIn('new ResizeObserver(fitDashboard).observe(dashboard);', ui)
+        self.assertIn('window.addEventListener("resize",fitDashboard);', ui)
+
+    def test_axis_uses_printer_order_without_project(self):
+        client = api.CloudApi()
+        client.status = Mock(return_value=self.idle_status())
+        client.request = Mock(return_value={"data": {"id": 3}})
+        for axis, step, axis_id, mode in [
+            ("XY", 0, 4, 2), ("Z", 0, 3, 2), ("Z", 1, 3, 1), ("Z", -1, 3, 0),
+            ("X", -1, 1, 0), ("Y", 5, 2, 1), ("Y", 50, 2, 1), ("Z", -15, 3, 0),
+        ]:
+            client.move_axis(1, axis, step, lambda: True)
+            client.request.assert_called_with("POST", "/work/operation/sendOrder", {
+                "printer_id": 1, "order_id": "201",
+                "data": {"axis": axis_id, "move_type": mode, "distance": abs(step)},
+            })
+
+    def test_project_id_comes_from_active_task_not_printer_id(self):
+        client = api.CloudApi()
+        client.status = Mock(return_value={"id": 1, "project": {"task_id": 12345}})
+        self.assertEqual(client.project_id(1), 12345)
+        client.status.return_value = {"id": 1, "project": None}
+        self.assertEqual(client.project_id(1), 0)
+
+    def test_cancel_targets_active_task_and_waits_for_cancellation(self):
+        client = api.CloudApi()
+        client.status = Mock(return_value={
+            "id": 1, "device_status": 1, "is_printing": 2,
+            "project": {"task_id": 12345, "print_status": 1},
+        })
+        client.request = Mock(side_effect=[
+            {"code": 1},
+            {"code": 1, "data": [{"id": 12345, "printer_id": 1,
+                                   "print_status": 3, "reason": 10601}]},
+        ])
+        result = client.control(1, "stop")
+        self.assertEqual(result["print_status"], 3)
+        order = client.request.call_args_list[0].args[2]
+        self.assertEqual(order["order_id"], 4)
+        self.assertEqual(order["printer_id"], 1)
+        self.assertEqual(order["project_id"], 12345)
+        self.assertIsNone(order["data"])
+
+    def test_cancel_idle_printer_sends_no_order(self):
+        client = api.CloudApi()
+        client.status = Mock(return_value={"id": 1, "device_status": 1, "is_printing": 1})
+        client.request = Mock()
+        with self.assertRaisesRegex(api.CloudError, "active print"):
+            client.control(1, "stop")
+        client.request.assert_not_called()
+
+    def test_cancel_does_not_target_a_different_or_completed_job(self):
+        for status in (
+            {"id": 2, "device_status": 1, "is_printing": 2,
+             "project": {"task_id": 12345, "print_status": 1}},
+            {"id": 1, "device_status": 1, "is_printing": 1,
+             "project": {"task_id": 12345, "print_status": 2}},
+        ):
+            with self.subTest(status=status):
+                client = api.CloudApi()
+                client.status = Mock(return_value=status)
+                client.request = Mock()
+                with self.assertRaises(api.CloudError):
+                    client.cancel_print(1)
+                client.request.assert_not_called()
+
+    def test_cancel_waits_for_task_status_when_printer_goes_idle(self):
+        client = api.CloudApi()
+        client.status = Mock(side_effect=[
+            {"id": 1, "device_status": 1, "is_printing": 2,
+             "project": {"task_id": 12345, "print_status": 1}},
+            {"id": 1, "device_status": 1, "is_printing": 1, "project": None},
+        ])
+        client.request = Mock(side_effect=[
+            {"code": 1},
+            {"code": 1, "data": [{"id": 12345, "printer_id": 1, "print_status": 1}]},
+            {"code": 1, "data": [{"id": 12345, "printer_id": 1, "print_status": 3}]},
+        ])
+        with patch.object(api.time, "sleep"):
+            result = client.cancel_print(1)
+        self.assertEqual(result["print_status"], 3)
+        self.assertEqual(client.status.call_count, 2)
+        self.assertEqual(client.request.call_count, 3)
+
+    @staticmethod
+    def idle_status():
+        return {"id": 1, "model": "Anycubic Kobra S1", "device_status": 1, "is_printing": 1,
+                "tools": [{"function_name": "Moving XYZ-axis", "status": 1}]}
+
+    def test_axis_rejects_invalid_or_unsafe_commands(self):
+        client = api.CloudApi()
+        client.request = Mock()
+        client.status = Mock(return_value=self.idle_status())
+        for axis, step in [("XY", 1), ("Y", 51), ("Z", -49), ("Z", True), ("X", None), ("A", 1)]:
+            with self.assertRaises(api.CloudError):
+                client.move_axis(1, axis, step, lambda: True)
+        client.status.assert_not_called()
+        with self.assertRaises(api.CloudError):
+            client.move_axis(1, "X", 1, lambda: False)
+        for change in ({"id": 2}, {"tools": []}, {"model": "unknown"}, {"device_status": 2},
+                       {"is_printing": 2}, {"is_printing": None}, {"project": {"id": 1}}):
+            client.status.return_value = dict(self.idle_status(), **change)
+            with self.assertRaises(api.CloudError):
+                client.move_axis(1, "X", 1, lambda: True)
+        client.request.assert_not_called()
+
+    def test_axis_requires_confirmation(self):
+        self.agent.printers = [{"id": 1}]
+        page = p.CloudPage()
+        with self.assertRaises(api.CloudError):
+            page._handle(self.agent, {"axis": "X", "distance": 1}, "axis", 1)
+        self.api.move_axis.assert_not_called()
+
+    def test_transport_reports_fallback_and_device_state(self):
+        self.agent.mqtt = Params(state="tls")
+        state = self.agent._transport(dict(self.idle_status(), multi_color_box={}))
+        self.assertFalse(state["mqtt"])
+        self.assertTrue(state["motion"])
+        self.assertTrue(state["online"])
+        self.assertFalse(state["has_ace"])
+        self.assertEqual(state["mqtt_state"], "tls")
+        self.agent._last_mqtt = time.monotonic()
+        self.assertTrue(self.agent._transport(self.idle_status())["mqtt"])
+
+    def test_mqtt_tls_diagnostics(self):
+        for cert, error, expected in [
+            (False, ssl.SSLError(), "no_cert"),
+            (True, ssl.SSLError(), "tls"),
+            (False, ssl.SSLCertVerificationError(), "verify"),
+            (True, OSError(), "cert_load"),
+        ]:
+            with self.subTest(expected=expected), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                if cert:
+                    (root / "mqtt-client.pem").touch()
+                client = mqtt.MqttTelemetry("test", "fake", "model", "key", Mock())
+                ctx = Mock()
+                if isinstance(error, ssl.SSLError):
+                    error.reason = "SSLV3_ALERT_HANDSHAKE_FAILURE"
+                    ctx.wrap_socket.side_effect = error
+                else:
+                    ctx.load_cert_chain.side_effect = error
+                with patch.object(mqtt, "DATA_DIR", root), patch.object(mqtt.socket, "create_connection"), \
+                        patch.object(ssl, "create_default_context", return_value=ctx), \
+                        patch.object(client.stop_event, "wait", side_effect=lambda _: client.stop_event.set()):
+                    client._run()
+                self.assertEqual(client.state, expected)
+                client.on_state.assert_not_called()

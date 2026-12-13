@@ -1,0 +1,113 @@
+name: Publish to OrcaCloud
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  id-token: write
+  contents: write
+
+env:
+  DESCRIPTION_FILE: "anysharik_cloud/README.md"
+  PLUGIN_FILES: "anysharik_cloud/dist/anysharik-*-py3-none-any.whl"
+  PUBLISH_URL: "https://api.orcaslicer.com/api/v1/plugin-publish/plugins/37750ef7-1b80-4137-9492-c8b34521f2ef/releases"
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install plugin dependencies
+        run: python -m pip install ./anysharik_cloud
+
+      - name: Run offline plugin checks
+        run: python -m unittest discover -s checks -v
+
+      - name: Validate release version
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          project_version="$(python -c 'import tomllib; print(tomllib.load(open("anysharik_cloud/pyproject.toml", "rb"))["project"]["version"])')"
+          plugin_version="$(sed -n 's/^# version = "\([^"]*\)"$/\1/p' anysharik_cloud/anysharik_cloud/plugin.py | head -n 1)"
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Release tag must be vMAJOR.MINOR.PATCH (got: $GITHUB_REF_NAME)" >&2
+            exit 1
+          fi
+          if [[ "$version" != "$project_version" || "$version" != "$plugin_version" ]]; then
+            echo "Version mismatch: tag=$version, pyproject=$project_version, plugin.py=$plugin_version" >&2
+            exit 1
+          fi
+
+      - name: Build and verify the universal wheel and listing
+        run: |
+          python -m pip wheel ./anysharik_cloud --no-deps --wheel-dir ./anysharik_cloud/dist
+          python checks/verify_release.py anysharik_cloud/dist
+
+      - name: Publish release to OrcaCloud
+        shell: bash
+        run: |
+          set -euo pipefail
+          oidc_token="$(curl -sS -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=orcacloud" | jq -r .value)"
+          if [[ -z "$oidc_token" || "$oidc_token" == "null" ]]; then
+            echo "GitHub did not provide an OrcaCloud OIDC token" >&2
+            exit 1
+          fi
+
+          version="${GITHUB_REF_NAME#v}"
+          changelog="$(python -c 'import json, os; e = json.load(open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8")); print(((e.get("release") or {}).get("body") or "")[:4000], end="")')"
+          metadata="$(jq -cn --arg version "$version" --arg changelog "$changelog" \
+            --rawfile description "$DESCRIPTION_FILE" --arg description_path "$DESCRIPTION_FILE" \
+            '{version: $version, description: $description, description_path: $description_path} + (if $changelog == "" then {} else {changelog: $changelog} end)')"
+          args=(--form-string "metadata=$metadata")
+          shopt -s nullglob
+          for file in $PLUGIN_FILES; do
+            args+=(-F "files=@$file")
+          done
+          if [[ "${#args[@]}" -eq 2 ]]; then
+            echo "No plugin files matched: $PLUGIN_FILES" >&2
+            exit 1
+          fi
+
+          status="$(curl -sS -o response.json -w '%{http_code}' \
+            -H "Authorization: Bearer $oidc_token" \
+            "${args[@]}" \
+            "$PUBLISH_URL")"
+          if [[ "$status" != "201" ]]; then
+            echo "OrcaCloud publish failed with HTTP $status" >&2
+            jq -c '.error // .' response.json >&2 || true
+            exit 1
+          fi
+          jq -c --arg status "$status" '{status: $status, version, level: .security.level}' response.json
+
+      - name: Attach wheel to GitHub release and clean up old tags/releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="${GITHUB_REF_NAME}"
+          shopt -s nullglob
+          wheels=($PLUGIN_FILES)
+          if [[ "${#wheels[@]}" -gt 0 ]]; then
+            gh release upload "$tag" "${wheels[@]}" --clobber
+          fi
+
+          while IFS= read -r old_tag; do
+            if [[ -n "$old_tag" && "$old_tag" != "$tag" ]]; then
+              gh release delete "$old_tag" --yes --cleanup-tag || true
+            fi
+          done < <(gh release list --limit 100 --json tagName -q '.[].tagName')
+
+          while IFS= read -r old_tag; do
+            if [[ -n "$old_tag" && "$old_tag" != "$tag" ]]; then
+              git push origin --delete "$old_tag" || true
+            fi
+          done < <(git ls-remote --tags origin | awk '{print $2}' | sed 's|refs/tags/||' | grep -v '\^{}$')

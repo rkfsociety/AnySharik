@@ -1,0 +1,939 @@
+# /// script
+# requires-python = ">=3.9"
+# dependencies = []
+#
+# [tool.orcaslicer.plugin]
+# id = "anysharik_cloud"
+# name = "AnySharik"
+# description = "Anycubic Cloud printer control, printing and telemetry"
+# author = "AnySharik"
+# version = "0.3.44"
+# ///
+from __future__ import annotations
+
+import base64
+import hashlib
+import http.client
+import json
+import os
+import shlex
+import shutil
+import socket
+import struct
+import subprocess
+import sys
+import logging
+import threading
+import time
+import urllib.parse
+import zipfile
+from .camera import CameraSessions
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+import orca
+
+from . import _remove_tree
+from .cloud_api import AuthError, CloudApi, CloudError, can_move, check_cancel, project_thumbnail
+from .cloud_mqtt import MqttTelemetry
+from .storage import DATA_DIR, LOGIN_PROFILE_DIR, ROOT, load_state, save_state
+from .page_ui import PAGE
+from .telemetry import (
+    _build_anycubic_print_options, _build_orca_push_status, _build_orca_version_msg,
+    _extract_device_info, _hex_to_rgb, _normalize_status, _parse_ams_mapping,
+)
+from .gcode import extract_gcode
+
+_log = logging.getLogger(__name__)
+AGENT_ID = "anysharik_cloud"
+_agent = None
+_camera_sessions = None
+
+
+def _stop_camera_sessions():
+    global _camera_sessions
+    if _camera_sessions is not None:
+        try:
+            _camera_sessions.shutdown()
+        finally:
+            _camera_sessions = None
+
+def _login_browser_command(browser: str, profile: Path, port: int = 19223) -> list[str]:
+    """Build the browser launch command for Anycubic Cloud sign-in."""
+    return [
+        browser,
+        "--app=https://cloud-universe.anycubic.com/",
+        f"--user-data-dir={profile}",
+        f"--remote-debugging-port={port}",
+        "--no-first-run",
+        "--no-default-browser-check",
+        "--disable-extensions",
+        "--disable-background-mode",
+    ]
+
+
+def _receive(sock, count):
+    data = bytearray()
+    while len(data) < count:
+        chunk = sock.recv(count - len(data))
+        if not chunk:
+            raise ConnectionError("Sign-in window disconnected")
+        data.extend(chunk)
+    return bytes(data)
+
+
+def _browser_paths():
+    names = (("msedge.exe", "chrome.exe") if sys.platform == "win32" else
+             ("microsoft-edge", "google-chrome", "chromium", "chromium-browser"))
+    paths = [shutil.which(name) for name in names]
+    if sys.platform == "win32":
+        for key in ("PROGRAMFILES(X86)", "PROGRAMFILES", "LOCALAPPDATA"):
+            root = os.environ.get(key)
+            if root:
+                for relative in ("Microsoft/Edge/Application/msedge.exe", "Google/Chrome/Application/chrome.exe"):
+                    path = Path(root) / relative
+                    if path.is_file():
+                        paths.append(str(path))
+    elif sys.platform == "darwin":
+        for name in ("Microsoft Edge", "Google Chrome", "Chromium"):
+            path = Path("/Applications") / f"{name}.app" / "Contents/MacOS" / name
+            if path.is_file():
+                paths.append(str(path))
+    return list(dict.fromkeys(path for path in paths if path))
+
+
+def _login_pages(port):
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=1)
+    try:
+        conn.request("GET", "/json/list")
+        targets = json.loads(conn.getresponse().read() or b"[]")
+        return [item for item in targets if isinstance(item, dict) and item.get("type") == "page"]
+    except (OSError, http.client.HTTPException, ValueError, TypeError):
+        return []
+    finally:
+        conn.close()
+
+
+def _login_browser():
+    browser = next(iter(_browser_paths()), None)
+    if not browser:
+        raise CloudError("Install Microsoft Edge or Google Chrome to sign in")
+    port = 19223
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=0.2):
+            raise CloudError("Local sign-in port is already in use; close other login windows and retry")
+    except OSError:
+        pass
+    profile = LOGIN_PROFILE_DIR
+    _remove_tree(profile, retries=3, delay=0.1)
+    profile.mkdir(parents=True, exist_ok=True)
+    process = subprocess.Popen(_login_browser_command(browser, profile, port))
+    started = time.monotonic()
+    deadline = started + 300
+    last_page = None
+    try:
+        while time.monotonic() < deadline:
+            # Chromium can hand the window to another process and exit its launcher.
+            targets = _login_pages(port)
+            now = time.monotonic()
+            if targets:
+                last_page = now
+            elif last_page is not None and now - last_page >= 4:
+                raise CloudError("Login window was closed before signing in")
+            elif last_page is None and process.poll() is not None and now - started >= 15:
+                raise CloudError("Could not start the sign-in window. Close it and retry.")
+            try:
+                for target in targets:
+                    ws = target.get("webSocketDebuggerUrl", "")
+                    if not ws:
+                        continue
+                    parsed = urllib.parse.urlparse(ws)
+                    if parsed.hostname not in ("localhost", "127.0.0.1") or parsed.port != port:
+                        continue
+                    key = base64.b64encode(os.urandom(16)).decode()
+                    path = parsed.path + ("?" + parsed.query if parsed.query else "")
+                    with socket.create_connection((parsed.hostname, parsed.port), timeout=2) as sock:
+                        sock.settimeout(2)
+                        sock.sendall((f"GET {path} HTTP/1.1\r\nHost: {parsed.hostname}:{parsed.port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n").encode())
+                        headers = b""
+                        while b"\r\n\r\n" not in headers:
+                            if len(headers) >= 16384:
+                                raise ConnectionError("Oversized sign-in response")
+                            headers += _receive(sock, 1)
+                        if b" 101 " not in headers.split(b"\r\n", 1)[0]:
+                            continue
+                        expected = base64.b64encode(hashlib.sha1((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest())
+                        if expected.lower() not in headers.lower():
+                            continue
+                        expression = "window.localStorage ? (window.localStorage.getItem('XX-Token') || '') : ''"
+                        message = json.dumps({"id": 1, "method": "Runtime.evaluate", "params": {"expression": expression, "returnByValue": True}}).encode()
+                        mask = os.urandom(4)
+                        length = len(message)
+                        head = bytes([0x81, 0x80 | length]) if length < 126 else bytes([0x81, 0xfe]) + struct.pack("!H", length)
+                        sock.sendall(head + mask + bytes(b ^ mask[i % 4] for i, b in enumerate(message)))
+                        while True:
+                            first, second = _receive(sock, 2)
+                            size = second & 127
+                            if size == 126:
+                                size = struct.unpack("!H", _receive(sock, 2))[0]
+                            elif size == 127:
+                                size = struct.unpack("!Q", _receive(sock, 8))[0]
+                            if size > 4 * 1024 * 1024:
+                                raise ConnectionError("Oversized sign-in frame")
+                            frame = _receive(sock, size)
+                            if first & 15 != 1:
+                                continue
+                            try:
+                                result = json.loads(frame)
+                                if result.get("id") == 1:
+                                    token = result.get("result", {}).get("result", {}).get("value", "")
+                                    if token:
+                                        return token.strip()
+                                    break
+                            except ValueError:
+                                break
+            except (OSError, ValueError, KeyError, TypeError):
+                pass
+            time.sleep(.5)
+        raise CloudError("Anycubic Cloud sign-in timed out")
+    finally:
+        if process.poll() is None:
+            process.terminate()
+            try:
+                process.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+        if not _login_pages(port):
+            _remove_tree(profile)
+
+
+def _login_worker(page):
+    try:
+        token = _login_browser()
+        profile = CloudApi(token).profile()
+        email = str(profile.get("user_email") or profile.get("email") or profile.get("user_nickname") or "")
+        if _agent:
+            with _agent._lock:
+                _agent.disconnect_printer()
+                _agent.selected = 0
+                _agent._status_cache.clear()
+                save_state(dict(token=token, email=email, printer_id=0))
+            _agent.refresh_page(page, banner="Connected to Anycubic Cloud.")
+    except Exception as exc:
+        _log.warning("Sign-in failed (%s)", type(exc).__name__)
+        message = str(exc) if isinstance(exc, CloudError) else "Sign-in failed. Please retry."
+        page.post_message({"auth": False, "error": True, "message": message})
+
+
+class CloudPage(orca.pages.PagesPluginCapabilityBase):
+    def get_name(self):
+        return "AnySharik"
+
+    def get_ui(self):
+        return PAGE
+
+    def on_message(self, data):
+        if not isinstance(data, dict) or not _agent:
+            return
+        action = data.get("action")
+        if not isinstance(action, str):
+            return
+        agent = _agent
+        key = "refresh" if action in ("load", "refresh") else action
+        unique = key in ("refresh", "poll_status", "login", "axis", "workbench")
+        with agent._lock:
+            if unique and key in agent._pending:
+                return
+            if unique:
+                agent._pending.add(key)
+        worker = agent._poll_worker if key == "poll_status" else agent._ui_worker
+        request = dict(data)
+        if action == "axis":
+            request["expires"] = time.monotonic() + 10
+        worker.submit(self._dispatch, agent, request, action, key, data.get("device_id", agent.selected))
+
+    def _dispatch(self, agent, data, action, key, target):
+        try:
+            if agent is not _agent:
+                return
+            if action not in ("login", "load", "refresh", "logout", "select", "poll_status"):
+                if target != agent.selected:
+                    raise CloudError("Printer changed. Please retry.")
+            self._handle(agent, data, action, target)
+        except Exception as exc:
+            _log.warning("Page action failed (%s)", type(exc).__name__)
+            self.post_message({"error": True, "message": str(exc) if isinstance(exc, CloudError)
+                               else "Cloud operation failed"})
+        finally:
+            with agent._lock:
+                agent._pending.discard(key)
+
+    def _handle(self, agent, data, action, target):
+        if action == "login":
+            self.post_message({"message": "Waiting for Anycubic Cloud sign-in..."})
+            _login_worker(self)
+        elif action == "logout":
+            _stop_camera_sessions()
+            save_state({"token": "", "email": "", "printer_id": 0})
+            agent.disconnect_printer()
+            agent._status_cache.clear()
+            agent.printers = []
+            agent.selected = 0
+            agent.refresh_page(self, banner="Disconnected from Anycubic Cloud.")
+        elif action in ("load", "refresh"):
+            agent.refresh_page(self)
+        elif action == "poll_status":
+            agent.poll_status_for_page(self, periodic=True)
+        elif action == "select":
+            _stop_camera_sessions()
+            pid = int(data.get("id") or 0)
+            if pid and not agent._find_printer(pid):
+                raise CloudError("Printer is unavailable")
+            agent.select(pid)
+            agent.refresh_page(self)
+        elif action == "workbench":
+            browser = next(iter(_browser_paths()), None)
+            if not browser:
+                raise CloudError("Install Microsoft Edge or Google Chrome to sign in")
+            subprocess.Popen([browser, "https://cloud-universe.anycubic.com/"])
+        elif action == "camera_open":
+            token = load_state().get("token")
+            if not token or not target or not agent._find_printer(target):
+                raise CloudError("Connect Anycubic Cloud and select a printer first.")
+            cred = CloudApi(token).open_camera(target)
+            self.post_message({"device_id": target, "camera_credentials": cred})
+        elif action == "camera_offer":
+            global _camera_sessions
+            if not isinstance(data.get("sdp"), str) or not isinstance(data.get("credentials"), dict):
+                raise CloudError("Invalid camera offer")
+            if _camera_sessions is None:
+                _camera_sessions = CameraSessions()
+            answer = _camera_sessions.offer(str(data.get("session_id") or target),
+                                            data["credentials"], data["sdp"],
+                                            data.get("candidates") or [])
+            self.post_message({"device_id": target, "camera_answer": answer,
+                               "camera_session_id": str(data.get("session_id") or target)})
+        elif action == "camera_close":
+            if _camera_sessions:
+                _camera_sessions.close(str(data.get("session_id") or target))
+        elif action == "axis":
+            token = load_state().get("token")
+            if not token or not target or data.get("confirmed") is not True or not agent._find_printer(target):
+                raise CloudError("Printer changed. Please retry.")
+            def current():
+                return (agent is _agent and agent.selected == target
+                        and time.monotonic() < data["expires"] and load_state().get("token") == token)
+
+            CloudApi(token).move_axis(target, data.get("axis"), data.get("distance"), current)
+            self.post_message({"device_id": target, "axis_sent": True, "message": "Motion requested. Check the printer."})
+        elif action in ("pause", "resume", "cancel", "stop"):
+            agent.control(action, page=self, target=target)
+        elif action == "set_drying":
+            agent.set_drying(
+                bool(data.get("on")),
+                int(data.get("target_temp") or 55),
+                int(data.get("duration_min") or 480),
+                page=self, target=target,
+            )
+        elif action == "set_print_settings":
+            agent.set_print_settings(data.get("settings") or {}, page=self, target=target)
+        elif action == "set_light":
+            agent.set_light(bool(data.get("on")), page=self, target=target)
+        elif action == "set_ace_slot":
+            agent.set_ace_slot(
+                int(data.get("slot_index") or 0),
+                str(data.get("material_type") or ""),
+                str(data.get("color") or "#FFFFFF"),
+                page=self, target=target,
+            )
+        elif action == "feed_filament":
+            agent.feed_filament(
+                str(data.get("feed_action") or ""),
+                int(data.get("slot_index") or 0),
+                page=self, target=target,
+            )
+
+
+class CloudAgent(orca.printer_agent.PrinterAgentBase):
+    STATUS_CACHE_TTL = 5.0
+
+    def __init__(self):
+        global _agent
+        super().__init__()
+        self.callbacks = {}
+        self.printers = []
+        self.selected = load_state().get("printer_id", 0)
+        self.mqtt = None
+        self._page = None
+        self._status_cache = {}
+        self._preview = None
+        self._lock = threading.RLock()
+        self._pending = set()
+        self._ui_worker = ThreadPoolExecutor(max_workers=1)
+        self._poll_worker = ThreadPoolExecutor(max_workers=1)
+        self._last_mqtt = None
+        self._last_http = None
+        _agent = self
+
+    def get_name(self):
+        return "AnySharik printer agent"
+
+    def get_agent_info(self):
+        return orca.printer_agent.AgentInfo(AGENT_ID, "AnySharik", "0.3.44", "Anycubic Cloud")
+
+    def _cb(self, name, fn):
+        self.callbacks[name] = fn
+        return 0
+
+    def set_on_ssdp_msg_fn(self, fn): return self._cb("ssdp", fn)
+    def set_on_local_connect_fn(self, fn): return self._cb("connect", fn)
+    def set_on_local_message_fn(self, fn): return self._cb("local_message", fn)
+    def set_on_message_fn(self, fn): return self._cb("message", fn)
+    def set_on_printer_connected_fn(self, fn): return self._cb("connected", fn)
+    def set_on_subscribe_failure_fn(self, fn): return self._cb("failure", fn)
+    def set_on_user_message_fn(self, fn): return self._cb("user", fn)
+    def set_server_callback(self, fn): return self._cb("server", fn)
+    def set_queue_on_main_fn(self, fn): return self._cb("queue", fn)
+
+    def _emit_message(self, dev_id, payload):
+        fn = self.callbacks.get("local_message") or self.callbacks.get("message")
+        if not fn:
+            return
+        try:
+            fn(str(dev_id), json.dumps(payload))
+        except Exception as exc:
+            _log.warning("Orca message callback failed (%s)", type(exc).__name__)
+
+    def _find_printer(self, printer_id):
+        for p in self.printers:
+            try:
+                if int(p.get("id") or 0) == printer_id:
+                    return p
+            except (TypeError, ValueError):
+                continue
+        return None
+
+    def _fetch_printer_status(self, printer_id, force=False):
+        printer = self._find_printer(printer_id) or {"id": printer_id}
+        cached = self._status_cache.get(printer_id)
+        now = time.monotonic()
+        if cached and not force and (now - cached[0]) < self.STATUS_CACHE_TTL:
+            return printer, cached[1]
+        token = load_state().get("token", "")
+        if token and printer_id:
+            try:
+                raw_status = CloudApi(token).status(printer_id)
+                with self._lock:
+                    if token != load_state().get("token"):
+                        return printer, None
+                    current = self._status_cache.get(printer_id)
+                    if current and current[0] > now:
+                        return printer, current[1]
+                    self._status_cache[printer_id] = (time.monotonic(), raw_status)
+                    return printer, raw_status
+            except CloudError:
+                _log.warning("Printer status unavailable")
+        return printer, None
+
+    def _sync_orca_device(self, dev_id, include_version=True, include_status=True, seq_id="0", force=False):
+        try:
+            printer_id = int(dev_id or self.selected or 0)
+        except (TypeError, ValueError):
+            printer_id = int(self.selected or 0)
+        if not printer_id:
+            return
+        printer, raw_status = self._fetch_printer_status(printer_id, force=force)
+        if include_version:
+            self._emit_message(printer_id, _build_orca_version_msg(printer, raw_status, seq_id=seq_id))
+        if include_status and raw_status is not None:
+            self._emit_message(printer_id, _build_orca_push_status(printer, raw_status, seq_id=seq_id))
+
+    def start_discovery(self, start, sending):
+        if not start:
+            return True
+        try:
+            self.refresh()
+        except CloudError:
+            pass
+        return True
+
+    def bind_detect(self, *args): return -1
+
+    def connect_printer(self, params):
+        try:
+            self.refresh()
+        except CloudError:
+            return -1
+        target_id = 0
+        try:
+            if getattr(params, "dev_id", ""):
+                target_id = int(params.dev_id)
+        except (TypeError, ValueError):
+            target_id = 0
+        if not target_id:
+            target_id = int(self.selected or 0)
+        if not target_id or not self._find_printer(target_id):
+            return -1
+        if target_id:
+            self.select(target_id)
+            on_connect = self.callbacks.get("connect")
+            if on_connect:
+                try:
+                    on_connect(0, str(target_id), "")
+                except Exception as exc:
+                    _log.warning("Connection callback failed (%s)", type(exc).__name__)
+            self._sync_orca_device(target_id, include_version=True, include_status=True)
+        return 0 if self.printers else -1
+
+    def disconnect_printer(self):
+        with self._lock:
+            old, self.mqtt = self.mqtt, None
+            self._last_mqtt = self._last_http = None
+            if old:
+                old.stop()
+        return 0
+
+    def get_user_selected_machine(self):
+        return str(self.selected)
+
+    def set_user_selected_machine(self, dev_id):
+        try:
+            pid = int(dev_id or 0)
+        except (TypeError, ValueError):
+            return -1
+        self.select(pid)
+        return 0
+
+    def check_cert(self): return 0
+    def request_bind_ticket(self): return (-1, "")
+    def bind(self, *args): return -1
+    def unbind(self, *args): return -1
+    def ping_bind(self, *args): return -1
+
+    def refresh(self):
+        state = load_state()
+        if not state.get("token"):
+            self.printers = []
+            return []
+        printers = CloudApi(state["token"]).printers()
+        with self._lock:
+            if state["token"] != load_state().get("token"):
+                return []
+            self.printers = printers
+        fn = self.callbacks.get("ssdp")
+        if fn:
+            for p in self.printers:
+                fn(json.dumps({
+                    "dev_name": p.get("name", "Anycubic"),
+                    "dev_id": str(p.get("id", 0)),
+                    # Orca 2.5 stores SSDP results in localMachineList only.
+                    # It requires a nonempty host to invoke connect_printer.
+                    "dev_ip": "cloud-universe.anycubic.com",
+                    "dev_type": str(p.get("model") or p.get("machine_type") or ""),
+                    "dev_signal": "-50",
+                    "connect_type": "lan",
+                    "bind_state": "free",
+                }))
+        return self.printers
+
+    def select(self, pid):
+        with self._lock:
+            pid = int(pid or 0)
+            state = load_state()
+            state["printer_id"] = pid
+            save_state(state)
+            if pid != self.selected:
+                self.disconnect_printer()
+                self.selected = pid
+
+    def _start_mqtt(self, printer):
+        pid = int(printer["id"])
+        state = load_state()
+        machine = str(printer.get("machine_type") or printer.get("machineType") or "printer")
+        key = str(printer.get("key") or printer.get("printer_key") or pid)
+        with self._lock:
+            if pid != self.selected:
+                return False
+            old = self.mqtt
+            if old and (old.token, old.email, old.machine_type, old.printer_key) == (
+                    state.get("token"), state.get("email"), machine, key) and old.thread.is_alive():
+                return True
+            self.disconnect_printer()
+            if not state.get("token") or not state.get("email") or not key:
+                return False
+            client = MqttTelemetry(state["token"], state["email"], machine, key,
+                                   lambda payload: self._mqtt_state(client, pid, payload))
+            self.mqtt = client
+            client.start()
+            return True
+
+    def _mqtt_state(self, client, pid, payload):
+        with self._lock:
+            if self.mqtt is not client or self.selected != pid or not isinstance(payload, dict):
+                return
+            self._last_mqtt = time.monotonic()
+            self._status_cache[pid] = (self._last_mqtt, payload)
+            printer = self._find_printer(pid) or {"id": pid}
+            self._emit_message(pid, _build_orca_push_status(printer, payload))
+            if self._page is not None:
+                self._page.post_message({"status": self._page_status(pid, payload, fetch=False), "mqtt": True,
+                                         "device_id": pid})
+
+    def _handle_failure(self, page, token, exc):
+        message = {"message": str(exc), "error": True}
+        with self._lock:
+            if load_state().get("token") != token:
+                return
+            if not isinstance(exc, AuthError) and token:
+                message.update(auth=True)
+            if isinstance(exc, AuthError):
+                self.disconnect_printer()
+                self.printers = []
+                self.selected = 0
+                self._status_cache.clear()
+                save_state({"token": "", "email": "", "printer_id": 0})
+                message.update(auth=False, email="", selected=0, printers=[])
+        page.post_message(message)
+
+    def refresh_page(self, page, banner=None):
+        self._page = page
+        state = load_state()
+        token = state.get("token", "")
+        email = state.get("email", "")
+        try:
+            if token:
+                CloudApi(token).profile()
+            ps = self.refresh() if token else []
+        except CloudError as exc:
+            self._handle_failure(page, token, exc)
+            return
+        selected_id = self.selected
+        if selected_id and not self._find_printer(selected_id):
+            self.select(0)
+            selected_id = 0
+            banner = "Previous printer unavailable. Select a printer."
+        elif not selected_id and ps:
+            selected_id = int(ps[0].get("id") or 0)
+            self.select(selected_id)
+
+        payload = {
+            "auth": bool(token),
+            "email": email,
+            "selected": selected_id,
+            "printers": [],
+        }
+        chosen = next((p for p in ps if int(p.get("id") or 0) == selected_id), None)
+        raw_status = None
+        if banner:
+            payload["message"] = banner
+        if chosen and token:
+            if self._start_mqtt(chosen):
+                payload["mqtt"] = False
+            try:
+                raw_status = CloudApi(token).status(selected_id)
+                if selected_id != self.selected or token != load_state().get("token"):
+                    return
+                self._last_http = time.monotonic()
+                self._status_cache[selected_id] = (self._last_http, raw_status)
+                payload["status"] = self._page_status(selected_id, raw_status)
+                payload.update(self._transport(raw_status))
+            except AuthError as exc:
+                self._handle_failure(page, token, exc)
+                return
+            except CloudError as exc:
+                payload.update(message=str(exc), error=True)
+        else:
+            self.disconnect_printer()
+
+        payload["printers"] = [
+            _extract_device_info(p, raw_status if chosen and int(p.get("id") or 0) == selected_id else None)
+            for p in ps
+        ]
+
+        if selected_id == self.selected and token == load_state().get("token", ""):
+            page.post_message(payload)
+
+    def _transport(self, raw):
+        live = self._last_mqtt is not None and time.monotonic() - self._last_mqtt < 15
+        return {"mqtt": live, "mqtt_state": self.mqtt.state if self.mqtt else "off",
+                "has_ace": bool(raw["multi_color_box"]) if "multi_color_box" in raw else None,
+                "motion": can_move(raw), "online": str(raw.get("device_status")) == "1"
+                if raw.get("device_status") is not None else None}
+
+    def _page_status(self, pid, raw, fetch=True):
+        status = _normalize_status(raw)
+        project = raw.get("project") if isinstance(raw, dict) else None
+        if not isinstance(project, dict) or status["state"] not in ("Preparing", "Printing", "Paused"):
+            if fetch:
+                self._preview = None
+            return status
+        cached = self._preview
+        task = project.get("task_id")
+        if not fetch:
+            # MQTT callbacks run under the agent lock. Only reuse a matching HTTP thumbnail.
+            if task and cached and cached[0][:2] == (pid, task) and cached[1]:
+                status["thumbnail"] = cached[1]
+            return status
+        url = project.get("img")
+        if isinstance(url, str) and url:
+            key = (pid, task, url.partition("?")[0])
+            if not cached or cached[0] != key or (not cached[1] and time.monotonic() >= cached[2]):
+                try:
+                    image = project_thumbnail(url)
+                except (OSError, ValueError, http.client.HTTPException) as exc:
+                    _log.warning("Preview unavailable (%s)", type(exc).__name__)
+                    image = ""
+                cached = self._preview = (key, image, time.monotonic() + 60)
+            if cached[1]:
+                status["thumbnail"] = cached[1]
+        return status
+
+    def poll_status_for_page(self, page, periodic=False):
+        state = load_state()
+        token = state.get("token", "")
+        pid = self.selected
+        if not token or not pid:
+            return
+        now = time.monotonic()
+        if periodic and self._last_http is not None:
+            live = self._last_mqtt is not None and now - self._last_mqtt < 15
+            if now - self._last_http < (60 if live else 4):
+                return
+        try:
+            raw_status = CloudApi(token).status(pid)
+            status = self._page_status(pid, raw_status)
+            with self._lock:
+                if pid != self.selected or token != load_state().get("token"):
+                    return
+                self._last_http = time.monotonic()
+                if self._last_mqtt is not None and self._last_mqtt > now:
+                    return
+                self._status_cache[pid] = (self._last_http, raw_status)
+                page.post_message({"status": status, "device_id": pid,
+                                   **self._transport(raw_status)})
+        except CloudError as exc:
+            self._handle_failure(page, token, exc)
+
+    def control(self, action, page=None, target=None):
+        state = load_state()
+        token = state.get("token", "")
+        pid = self.selected if target is None else target
+        if not token or not pid:
+            if page:
+                page.post_message({"message": "Connect an account and select a printer first.", "error": True})
+            return
+        try:
+            CloudApi(token).control(pid, action)
+            if page:
+                message = "Print cancelled." if action in ("stop", "cancel") else f"Command '{action}' sent."
+                page.post_message({"message": message, "error": False})
+        except CloudError as exc:
+            if page:
+                self._handle_failure(page, token, exc)
+
+    def set_drying(self, on: bool, target_temp: int = 55, duration_min: int = 480, page=None, target=None):
+        state = load_state()
+        token = state.get("token", "")
+        pid = self.selected if target is None else target
+        if not token or not pid:
+            if page:
+                page.post_message({"message": "Connect an account and select a printer first.", "error": True})
+            return
+        try:
+            CloudApi(token).set_drying(pid, on, target_temp, duration_min)
+            if page:
+                msg = f"ACE Pro drying started ({target_temp}°C, {round(duration_min / 60, 1)}h)." if on else "ACE Pro drying stopped."
+                page.post_message({"message": msg, "error": False})
+                self.poll_status_for_page(page)
+        except CloudError as exc:
+            if page:
+                self._handle_failure(page, token, exc)
+
+    def set_print_settings(self, settings: dict, page=None, target=None):
+        state = load_state()
+        token = state.get("token", "")
+        pid = self.selected if target is None else target
+        if not token or not pid:
+            if page:
+                page.post_message({"message": "Connect an account and select a printer first.", "error": True})
+            return
+        try:
+            CloudApi(token).set_print_settings(pid, settings)
+            if page:
+                page.post_message({"message": "Print temperature/fan settings updated.", "error": False})
+                self.poll_status_for_page(page)
+        except CloudError as exc:
+            if page:
+                self._handle_failure(page, token, exc)
+
+    def set_light(self, on: bool, page=None, target=None):
+        state = load_state()
+        token = state.get("token", "")
+        pid = self.selected if target is None else target
+        if not token or not pid:
+            if page:
+                page.post_message({"message": "Connect an account and select a printer first.", "error": True})
+            return
+        try:
+            CloudApi(token).set_light(pid, on)
+            if page:
+                page.post_message({"message": "Printer light turned " + ("on." if on else "off."), "error": False})
+        except CloudError as exc:
+            if page:
+                self._handle_failure(page, token, exc)
+
+    def set_ace_slot(self, slot_index: int, material_type: str, color_hex: str, page=None, target=None):
+        state = load_state()
+        token = state.get("token", "")
+        pid = self.selected if target is None else target
+        if not token or not pid:
+            if page:
+                page.post_message({"message": "Connect an account and select a printer first.", "error": True})
+            return
+        try:
+            CloudApi(token).set_ace_slot(pid, slot_index, material_type, _hex_to_rgb(color_hex))
+            if page:
+                page.post_message({"message": f"ACE Pro slot {slot_index + 1} updated ({material_type or 'Empty'}).", "error": False})
+                self.poll_status_for_page(page)
+        except CloudError as exc:
+            if page:
+                self._handle_failure(page, token, exc)
+
+    def feed_filament(self, action: str, slot_index: int = 0, page=None, target=None):
+        state = load_state()
+        token = state.get("token", "")
+        pid = self.selected if target is None else target
+        if not token or not pid:
+            if page:
+                page.post_message({"message": "Connect an account and select a printer first.", "error": True})
+            return
+        try:
+            CloudApi(token).feed_filament(pid, action, slot_index)
+            if page:
+                msg = f"Feeding filament from slot {slot_index + 1}." if action == "feed" else "Retracting filament."
+                page.post_message({"message": msg, "error": False})
+        except CloudError as exc:
+            if page:
+                self._handle_failure(page, token, exc)
+
+    def _send_print(self, params, update_fn, cancel_fn, start=True):
+        state = load_state()
+        if not state.get("token"):
+            return -7002
+        try:
+            printer_id = int(getattr(params, "dev_id", "") or 0)
+        except (TypeError, ValueError):
+            return -7002
+        if not printer_id:
+            printer_id = int(state.get("printer_id") or self.selected or 0)
+        if not printer_id or (self.printers and not self._find_printer(printer_id)):
+            return -7002
+        tmp = None
+        try:
+            check_cancel(cancel_fn)
+            path, tmp = extract_gcode(params.filename, getattr(params, "plate_index", 0), cancel_fn,
+                                      getattr(params, "project_name", ""))
+            raw_status = None
+            mapping = _parse_ams_mapping(getattr(params, "ams_mapping", None))
+            if any(index >= 0 for index in mapping) and getattr(params, "task_use_ams", None) is not False:
+                raw_status = CloudApi(state["token"]).status(printer_id)
+            task_settings, ams_info = _build_anycubic_print_options(params, raw_status)
+            CloudApi(state["token"]).upload_and_print(
+                printer_id,
+                path,
+                start,
+                lambda p, m: update_fn(1, p, m) if update_fn else None,
+                task_settings=task_settings,
+                ams_info=ams_info,
+                cancel=cancel_fn,
+            )
+            return 0
+        except (OSError, ValueError, TypeError, zipfile.BadZipFile, RuntimeError) as exc:
+            _log.warning("Print submission failed (%s)", type(exc).__name__)
+            if update_fn:
+                update_fn(1, 0, str(exc) if isinstance(exc, CloudError) else "Cannot send G-code")
+            return -1
+        finally:
+            if tmp:
+                try:
+                    tmp.unlink()
+                except OSError:
+                    _log.warning("Could not remove temporary G-code")
+
+    def start_local_print(self, params, update_fn, cancel_fn):
+        # The local agent route still uploads through authenticated Anycubic Cloud.
+        if not str(getattr(params, "dev_id", "")).isdecimal() or int(params.dev_id) <= 0:
+            return -7002
+        return self._send_print(params, update_fn, cancel_fn)
+
+    def start_local_print_with_record(self, params, update_fn, cancel_fn, wait_fn):
+        return -7010
+
+    def start_send_gcode_to_sdcard(self, params, update_fn, cancel_fn, wait_fn):
+        if getattr(params, "project_name", "") == "verify_job":
+            return 0
+        return self._send_print(params, update_fn, cancel_fn, start=False)
+
+    def start_print(self, params, update_fn, cancel_fn, wait_fn):
+        return self._send_print(params, update_fn, cancel_fn)
+
+    def start_sdcard_print(self, params, update_fn, cancel_fn):
+        return -7010
+
+    def _handle_orca_command(self, dev_id="", json_str=""):
+        try:
+            data = json.loads(json_str) if isinstance(json_str, str) and json_str.strip() else {}
+        except (TypeError, ValueError):
+            data = {}
+        if not isinstance(data, dict):
+            return 0
+        target_id = dev_id or str(self.selected or "")
+        info = data.get("info")
+        if isinstance(info, dict) and info.get("command") == "get_version":
+            self._sync_orca_device(target_id, include_version=True, include_status=False, seq_id=info.get("sequence_id", "0"))
+            return 0
+        pushing = data.get("pushing")
+        if isinstance(pushing, dict) and pushing.get("command") in ("pushall", "start"):
+            self._sync_orca_device(target_id, include_version=True, include_status=True, seq_id=pushing.get("sequence_id", "0"))
+            return 0
+        print_cmd = data.get("print")
+        if isinstance(print_cmd, dict):
+            cmd = str(print_cmd.get("command") or "").strip().lower()
+            if cmd in ("pause", "resume", "stop"):
+                token = load_state().get("token", "")
+                try:
+                    pid = int(target_id or 0)
+                except (TypeError, ValueError):
+                    pid = 0
+                if token and pid:
+                    try:
+                        CloudApi(token).control(pid, cmd)
+                    except CloudError:
+                        return -1
+        return 0
+
+    def send_message(self, dev_id="", json_str="", *args):
+        return self._handle_orca_command(dev_id, json_str)
+
+    def send_message_to_printer(self, dev_id="", json_str="", *args):
+        return self._handle_orca_command(dev_id, json_str)
+
+
+@orca.plugin
+class AnySharikPlugin(orca.base):
+    def register_capabilities(self):
+        profile = LOGIN_PROFILE_DIR
+        format_cmd = subprocess.list2cmdline if sys.platform == "win32" else shlex.join
+        paths = _browser_paths()
+        process_commands = [format_cmd(_login_browser_command(path, profile)) for path in paths]
+        process_commands.extend(format_cmd([path, "https://cloud-universe.anycubic.com/"]) for path in paths)
+        orca.request_permissions(
+            network_http=["https://cloud-universe.anycubic.com", "https://*.amazonaws.com"],
+            network_socket=["mqtt-universe.anycubic.com", "('127.0.0.1', 19223)"],
+            process=process_commands,
+            fs_readwrite=list(dict.fromkeys([str(ROOT / "*"), str(DATA_DIR / "*")])),
+            threading=True,
+        )
+        orca.register_capability(CloudAgent)
+        orca.register_capability(CloudPage)
