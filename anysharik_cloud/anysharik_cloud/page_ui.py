@@ -1582,6 +1582,10 @@ button.danger.armed {
 .history-delete-warning { flex-basis:100%; font-size:12px; color:var(--danger); }
 #history-notice { margin-top:8px; color:var(--muted); font-size:12px; }
 #history-notice:empty { display:none; }
+#cloud-upload-button[hidden],#cloud-upload-input[hidden] { display:none; }
+.history-print-confirm { flex-basis:100%; display:flex; align-items:flex-start; gap:6px; font-size:12px; color:var(--muted); }
+.history-print-confirm input { flex:none; }
+.history-file-actions select { max-width:100%; min-width:0; }
 .history-storage { flex:none; margin-bottom:12px; padding:10px 12px; border:1px solid var(--border); border-radius:8px; background:var(--surface); }
 .history-storage[hidden],.history-storage-track[hidden] { display:none; }
 .history-storage-label { display:flex; flex-wrap:wrap; justify-content:space-between; gap:4px 12px; color:var(--muted); font-size:12px; }
@@ -1947,6 +1951,8 @@ button.danger.armed {
     </div>
     <div id="history-notice" role="status"></div>
     <div class="history-toolbar">
+      <button id="cloud-upload-button" onclick="q('cloud-upload-input').click()" hidden>Upload G-code</button>
+      <input id="cloud-upload-input" type="file" accept=".gcode" hidden onchange="beginCloudUpload(this)">
       <button id="history-refresh" onclick="requestHistory(app.history.page)">Refresh</button>
       <span id="history-count"></span>
       <span class="history-page"><span>Page</span> <b id="history-page">1</b></span>
@@ -2128,6 +2134,16 @@ button.danger.armed {
 <script>
 const q = id => document.getElementById(id);
 const ru = {
+  "Preparing file…":"Подготовка файла…","Upload G-code":"Загрузить G-code","Uploading file…":"Загрузка файла…","File uploaded to Anycubic Cloud.":"Файл загружен в Anycubic Cloud.",
+  "Choose a non-empty G-code file up to 128 MiB":"Выберите непустой G-code размером до 128 МиБ",
+  "Cloud upload failed. Refresh the file list before retrying.":"Не удалось загрузить файл. Обновите список перед повторной попыткой.",
+  "Print from cloud":"Печать из облака","Confirm print":"Подтвердить печать","Select printer":"Выберите принтер","Select material source":"Выберите источник пластика",
+  "Confirm that this single-material G-code matches the selected Kobra S1, nozzle and loaded filament, and the bed is clear.":"Подтвердите, что одноцветный G-code соответствует выбранному Kobra S1, соплу и загруженному пластику, а стол свободен.",
+  "Check printer status before retrying.":"Перед повторной попыткой проверьте состояние принтера.",
+  "Starting cloud print…":"Запуск печати из облака…","Cloud print started.":"Печать из облака запущена.",
+  "Cloud printing currently supports ready G-code for Kobra S1 only.":"Пока поддерживается запуск готового G-code для Kobra S1.",
+  "Select the installed material source.":"Выберите установленный источник пластика.","ACE material does not match the cloud file.":"Материал ACE не соответствует файлу.",
+  "Cloud account or file list changed. Please retry.":"Аккаунт или список файлов изменился. Обновите список.",
   "Delete file":"Удалить файл","Delete permanently":"Удалить навсегда","Keep file":"Оставить файл",
   "Delete this file from Anycubic Cloud? This cannot be undone. Do not delete files used by active print jobs.":"Удалить этот файл из Anycubic Cloud? Действие необратимо. Не удаляйте файлы активных заданий печати.",
   "Deleting…":"Удаление…","Cloud file deleted.":"Облачный файл удалён.",
@@ -2262,6 +2278,8 @@ const app = {
   lastStatus: null,
   historyMode: "history",
   fileDelete: {index:null, pending:false, notice:""},
+  filePrint: {index:null,pending:false},
+  fileUpload: {file:null,pending:false},
   cloudStorage: null,
   history: { request: 0, page: 1, entries: [], loading: false, error: false, hasMore: false },
   editingInline: false,
@@ -2276,6 +2294,8 @@ function openHistoryModal(mode="history") {
   app.historyMode = mode === "files" ? "files" : "history";
   app.cloudStorage = null;
   app.fileDelete = {index:null,pending:false,notice:""};
+  app.filePrint = {index:null,pending:false};
+  app.fileUpload = {file:null,pending:false};
   q("history-modal").classList.add("open");
   resetHistoryFilters();
   requestHistory(1);
@@ -2287,14 +2307,20 @@ function closeHistoryModal() {
   q("history-modal").classList.remove("open");
   app.cloudStorage = null;
   app.fileDelete = {index:null,pending:false,notice:""};
+  app.filePrint = {index:null,pending:false};
+  app.fileUpload = {file:null,pending:false};
   const request = app.history.request + 1;
   app.history = { request, page: 1, entries: [], loading: false, error: false, hasMore: false };
   resetHistoryFilters();
   renderHistory();
 }
+function collectionBusy() {
+  return app.fileDelete.pending || app.filePrint.pending || app.fileUpload.pending;
+}
 function requestHistory(page) {
-  if (!app.auth || app.fileDelete.pending || !Number.isInteger(page) || page < 1 || page > 10000) return;
+  if (!app.auth || collectionBusy() || !Number.isInteger(page) || page < 1 || page > 10000) return;
   app.fileDelete.index = null;
+  app.filePrint.index = null;
   app.fileDelete.notice = "";
   orca.postMessage({action:"collection_close",request_id:app.history.request});
   app.history = {request:app.history.request+1, page, entries:[], loading:true, error:false, hasMore:false};
@@ -2388,6 +2414,85 @@ function appendFileDetails(cell, details) {
   }
   cell.append(meta);
 }
+function beginCloudUpload(input) {
+  const file = input.files && input.files[0];
+  input.value = "";
+  if (!file || !app.auth || collectionBusy() || app.history.loading || app.historyMode !== "files") return;
+  if (!/\.gcode$/i.test(file.name) || !file.size || file.size > 128*1024*1024) {
+    app.fileDelete.notice = "Choose a non-empty G-code file up to 128 MiB";
+    renderHistory();
+    return;
+  }
+  app.fileUpload = {file,pending:true};
+  app.fileDelete.index = null;
+  app.filePrint.index = null;
+  app.fileDelete.notice = "Uploading file…";
+  renderHistory();
+  orca.postMessage({action:"upload_begin",request_id:app.history.request,name:file.name,size:file.size});
+}
+async function sendCloudUploadBlock(offset) {
+  const session = app.fileUpload, request = app.history.request, file = session.file;
+  if (!session.pending || !file || !Number.isSafeInteger(offset) || offset < 0 || offset > file.size) return;
+  if (offset === file.size) {
+    orca.postMessage({action:"upload_finish",request_id:request});
+    return;
+  }
+  try {
+    const bytes = new Uint8Array(await file.slice(offset,offset+192*1024).arrayBuffer());
+    if (app.fileUpload !== session || request !== app.history.request || !app.auth) return;
+    let binary = "";
+    for (const byte of bytes) binary += String.fromCharCode(byte);
+    orca.postMessage({action:"upload_chunk",request_id:request,offset,chunk:btoa(binary)});
+  } catch (_) {
+    if (app.fileUpload !== session) return;
+    app.fileUpload = {file:null,pending:false};
+    requestHistory(1);
+    app.fileDelete.notice = "Cloud upload failed. Refresh the file list before retrying.";
+    renderHistory();
+  }
+}
+function appendCloudPrintControls(actions, entry, index) {
+  if (!entry.can_print) return;
+  const button = (label,fn) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.textContent = t(label);
+    b.disabled = collectionBusy();
+    b.onclick = fn;
+    actions.append(b);
+  };
+  if (app.filePrint.index !== index) {
+    button("Print from cloud",()=>{app.filePrint.index=index;app.fileDelete.index=null;app.fileDelete.notice="";renderHistory();});
+    return;
+  }
+  const printer = document.createElement("select"), source = document.createElement("select");
+  printer.add(new Option(t("Select printer"),""));
+  for (const p of app.printers.filter(p=>p.online && p.model === "Anycubic Kobra S1"))
+    printer.add(new Option(p.name || p.model,String(p.id)));
+  source.add(new Option(t("Select material source"),""));
+  source.add(new Option(t("External spool"),"-1"));
+  for (let i=0;i<4;i++) source.add(new Option("ACE "+(i+1),String(i)));
+  printer.disabled = source.disabled = collectionBusy();
+  const label = document.createElement("label"), check = document.createElement("input");
+  label.className = "history-print-confirm";
+  check.type = "checkbox";
+  check.disabled = collectionBusy();
+  label.append(check,document.createTextNode(t("Confirm that this single-material G-code matches the selected Kobra S1, nozzle and loaded filament, and the bed is clear.")));
+  actions.append(printer,source,label);
+  button(app.filePrint.pending ? "Starting cloud print…" : "Confirm print",()=>{
+    if (!app.auth || collectionBusy() || !printer.value || source.value === "" || !check.checked) {
+      app.fileDelete.notice = "Confirm that this single-material G-code matches the selected Kobra S1, nozzle and loaded filament, and the bed is clear.";
+      q("history-notice").textContent = t(app.fileDelete.notice);
+      return;
+    }
+    app.filePrint.pending = true;
+    app.fileDelete.notice = "Starting cloud print…";
+    const printer_id = Number(printer.value), slot = Number(source.value);
+    renderHistory();
+    orca.postMessage({action:"print_file",request_id:app.history.request,index,printer_id,slot,confirmed:true});
+  });
+  button("Cancel",()=>{app.filePrint.index=null;renderHistory();});
+}
 function appendFileActions(cell, entry, index) {
   if (!entry.can_delete) return;
   const actions = document.createElement("div");
@@ -2396,7 +2501,7 @@ function appendFileActions(cell, entry, index) {
     const b = document.createElement("button");
     b.type = "button";
     b.textContent = t(label);
-    b.disabled = app.fileDelete.pending;
+    b.disabled = collectionBusy();
     if (danger) b.className = "danger";
     b.onclick = fn;
     actions.append(b);
@@ -2407,7 +2512,7 @@ function appendFileActions(cell, entry, index) {
     warning.textContent = t("Delete this file from Anycubic Cloud? This cannot be undone. Do not delete files used by active print jobs.");
     actions.append(warning);
     button(app.fileDelete.pending ? "Deleting…" : "Delete permanently", () => {
-      if (!app.auth || app.fileDelete.pending || app.historyMode !== "files") return;
+      if (!app.auth || collectionBusy() || app.historyMode !== "files") return;
       app.fileDelete.pending = true;
       app.fileDelete.notice = "";
       renderHistory();
@@ -2415,8 +2520,9 @@ function appendFileActions(cell, entry, index) {
     }, true);
     button("Keep file", () => {app.fileDelete.index=null;renderHistory();});
   } else {
-    button("Delete file", () => {app.fileDelete.index=index;app.fileDelete.notice="";renderHistory();}, true);
+    button("Delete file", () => {app.fileDelete.index=index;app.filePrint.index=null;app.fileDelete.notice="";renderHistory();}, true);
   }
+  if (app.fileDelete.index !== index) appendCloudPrintControls(actions, entry, index);
   cell.append(actions);
 }
 function renderHistory() {
@@ -2432,9 +2538,11 @@ function renderHistory() {
   q("history-format-filter").style.display = files ? "" : "none";
   q("history-page").textContent = h.page;
   q("history-notice").textContent = t(app.fileDelete.notice || "");
-  q("history-refresh").disabled = h.loading || app.fileDelete.pending;
-  q("history-prev").disabled = h.loading || app.fileDelete.pending || h.page <= 1;
-  q("history-next").disabled = h.loading || app.fileDelete.pending || !h.hasMore;
+  q("cloud-upload-button").hidden = !files;
+  q("cloud-upload-button").disabled = h.loading || collectionBusy() || h.error;
+  q("history-refresh").disabled = h.loading || collectionBusy();
+  q("history-prev").disabled = h.loading || collectionBusy() || h.page <= 1;
+  q("history-next").disabled = h.loading || collectionBusy() || !h.hasMore;
   const printerOptions = new Map(app.printers.map(p => [String(p.id), String(p.name || p.id)]));
   for (const entry of h.entries) {
     if (entry.printer_id && !printerOptions.has(entry.printer_id))
@@ -3425,6 +3533,34 @@ function resetDevice() {
 orca.onMessage(d => {
   if (!d || typeof d !== "object") return;
   if (d.device_id && Number(d.device_id) !== Number(app.selected)) return;
+  if (d.upload_request !== undefined) {
+    if (!app.auth || app.historyMode !== "files" || d.upload_request !== app.history.request || !app.fileUpload.pending || !q("history-modal").classList.contains("open")) return;
+    if (d.upload_done !== undefined) {
+      app.fileUpload = {file:null,pending:false};
+      if (d.upload_done) requestHistory(1);
+      app.fileDelete.notice = d.upload_message || "Cloud upload failed. Refresh the file list before retrying.";
+      renderHistory();
+    } else if (Number.isFinite(d.upload_progress)) {
+      q("history-notice").textContent = t("Uploading file…") + " " + d.upload_progress + "%";
+    } else if (Number.isSafeInteger(d.upload_offset)) {
+      q("history-notice").textContent = t("Preparing file…") + " " + Math.floor(100*d.upload_offset/app.fileUpload.file.size) + "%";
+      sendCloudUploadBlock(d.upload_offset);
+    }
+    return;
+  }
+  if (d.file_print_request !== undefined) {
+    if (!app.auth || app.historyMode !== "files" || d.file_print_request !== app.history.request || !app.filePrint.pending || !q("history-modal").classList.contains("open")) return;
+    app.filePrint.pending = false;
+    const entry = app.history.entries[app.filePrint.index];
+    if (entry) {entry.can_print=false;entry.can_delete=false;}
+    app.filePrint.index = null;
+    if (d.file_print_ok) requestHistory(1);
+    app.fileDelete.notice = d.file_print_message || "Check printer status before retrying.";
+    renderHistory();
+    if (!d.file_print_ok && d.file_print_message) q("history-notice").textContent += " " + t("Check printer status before retrying.");
+    orca.postMessage({action:"poll_status"});
+    return;
+  }
   if (d.file_delete_request !== undefined) {
     if (!app.auth || app.historyMode !== "files" || d.file_delete_request !== app.history.request || !q("history-modal").classList.contains("open")) return;
     app.fileDelete.pending = false;

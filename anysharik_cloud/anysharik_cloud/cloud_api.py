@@ -228,6 +228,7 @@ class CloudApi:
                 or str(status.get("is_printing")) not in ("0", "1")
                 or status.get("project")):
             raise CloudError("Printer must be online and idle to start a print")
+        return status
 
     def _print_projects(self, page=1):
         if type(page) is not int or not 1 <= page <= 10000:
@@ -365,6 +366,32 @@ class CloudApi:
                 raise CloudError("Cloud accepted the print order, but the printer did not report an active job")
             time.sleep(min(PRINT_ACK_POLL_INTERVAL, remaining))
 
+    def _send_cloud_order(self, printer_id, file_id, merged_settings, ams_info):
+        self.request("POST", "/work/operation/sendOrder", {
+            "order_id": 1, "printer_id": int(printer_id), "project_id": 0,
+            "data": {"filetype": 0, "file_key": "", "file_name": "", "file_id": int(file_id),
+                     "hollow_param": None, "task_settings": merged_settings, "is_delete_file": 0,
+                     "matrix": "", "project_type": 1, "punching_param": None,
+                     "slice_param": None, "slice_size": None, "template_id": 0},
+            "ams_info": ams_info, "settings": None,
+        })
+
+    def start_cloud_file(self, printer_id, file_id, name, prepare, current):
+        # A saved file uses the same order as a fresh upload, but never deletes it.
+        if type(file_id) is not int or not 1 <= file_id <= 2**53 - 1:
+            raise CloudError("Invalid cloud file ID")
+        status = self._require_idle_printer(printer_id)
+        task_settings, ams_info = prepare(status)
+        previous_ids = {str(job["id"]) for job in self._recent_prints(printer_id)
+                        if job.get("id") not in (None, "")}
+        # Recheck idle state and the selected material immediately before sending.
+        status = self._require_idle_printer(printer_id)
+        task_settings, ams_info = prepare(status)
+        if not current():
+            raise CloudError("Cloud account or file list changed. Please retry.")
+        self._send_cloud_order(printer_id, file_id, task_settings, ams_info)
+        return self._wait_for_print(printer_id, name, previous_ids)
+
     def upload_and_print(self, printer_id, path: Path, start=True, progress=None, task_settings=None, ams_info=None, cancel=None):
         check_cancel(cancel)
         size = path.stat().st_size
@@ -410,14 +437,7 @@ class CloudApi:
                 # A lost response may mean the printer already received the order.
                 # Preserve the registered file instead of deleting a possible active job.
                 keep_cloud_file = True
-                self.request("POST", "/work/operation/sendOrder", {
-                    "order_id": 1, "printer_id": int(printer_id), "project_id": 0,
-                    "data": {"filetype": 0, "file_key": "", "file_name": "", "file_id": int(file_id),
-                             "hollow_param": None, "task_settings": merged_settings, "is_delete_file": 0,
-                             "matrix": "", "project_type": 1, "punching_param": None,
-                             "slice_param": None, "slice_size": None, "template_id": 0},
-                    "ams_info": ams_info, "settings": None,
-                })
+                self._send_cloud_order(printer_id, file_id, merged_settings, ams_info)
                 if progress: progress(97, "Waiting for printer")
                 self._wait_for_print(printer_id, path.name, previous_ids)
         finally:

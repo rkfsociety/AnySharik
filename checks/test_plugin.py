@@ -623,6 +623,94 @@ class PluginTests(unittest.TestCase):
             fn(marker, token, urls)
             fetch.assert_called_once()
 
+    def test_cloud_upload_stages_chunks_without_starting_print(self):
+        agent = self.agent
+        self.api.cloud_files.return_value = {"page": 2, "entries": [], "has_more": False}
+        agent.load_print_history(self.page, 2, 35, "test", collection="files")
+        data = {"request_id": 35, "name": "cube.gcode", "size": 6}
+        with tempfile.TemporaryDirectory() as tmp, patch.object(p, "DATA_DIR", Path(tmp)):
+            agent.cloud_upload_message(self.page, "upload_begin", data, "test")
+            self.assertEqual(self.page.post_message.call_args.args[0]["upload_offset"], 0)
+            agent.cloud_upload_message(self.page, "upload_chunk", {"request_id": 35,
+                "offset": 0, "chunk": "RzI4Cg=="}, "test")
+            agent.cloud_upload_message(self.page, "upload_chunk", {"request_id": 35,
+                "offset": 4, "chunk": "RzE="}, "test")
+            def upload(printer, path, **kwargs):
+                self.assertEqual(printer, 0)
+                self.assertFalse(kwargs["start"])
+                self.assertEqual(path.name, "cube.gcode")
+                self.assertEqual(path.read_bytes(), b"G28\nG1")
+            self.api.upload_and_print.side_effect = upload
+            agent.cloud_upload_message(self.page, "upload_finish", {"request_id": 35}, "test")
+            self.api.upload_and_print.assert_called_once()
+            self.assertTrue(self.page.post_message.call_args.args[0]["upload_done"])
+            self.assertEqual(list(Path(tmp).iterdir()), [])
+
+    def test_cloud_upload_rejects_path_and_partial_file(self):
+        agent = self.agent
+        self.api.cloud_files.return_value = {"page": 2, "entries": [], "has_more": False}
+        agent.load_print_history(self.page, 2, 35, "test", collection="files")
+        with tempfile.TemporaryDirectory() as tmp, patch.object(p, "DATA_DIR", Path(tmp)):
+            agent.cloud_upload_message(self.page, "upload_begin",
+                {"request_id": 35, "name": "../cube.gcode", "size": 6}, "test")
+            self.assertFalse(self.page.post_message.call_args.args[0]["upload_done"])
+            agent.cloud_upload_message(self.page, "upload_begin",
+                {"request_id": 35, "name": "cube.gcode", "size": 6}, "test")
+            agent.cloud_upload_message(self.page, "upload_finish", {"request_id": 35}, "test")
+            self.assertFalse(self.page.post_message.call_args.args[0]["upload_done"])
+            self.assertEqual(list(Path(tmp).iterdir()), [])
+            self.api.upload_and_print.assert_not_called()
+
+    def test_cloud_print_uses_existing_file_and_preserves_it(self):
+        client = api.CloudApi()
+        client.status = Mock(return_value={"id":1,"device_status":1,"is_printing":1})
+        client.request = Mock(side_effect=[{"data":[{"id":7,"printer_id":1}]}, {"code":1}])
+        client._wait_for_print = Mock(return_value={"id":8})
+        self.assertEqual(client.start_cloud_file(1,42,"cube.gcode",lambda _: ({},None),lambda:True),{"id":8})
+        order = client.request.call_args.args[2]
+        self.assertEqual(order["data"]["file_id"],42)
+        self.assertEqual(order["data"]["is_delete_file"],0)
+        client._wait_for_print.assert_called_once_with(1,"cube.gcode",{"7"})
+
+    def test_cloud_print_checks_live_ace_material(self):
+        agent = self.agent
+        agent.printers = [{"id":1,"model":"Anycubic Kobra S1"}]
+        self.api.cloud_files.side_effect = lambda _: {"page":2,"entries":[
+            {"name":"cube.gcode","_file_id":42,"details":{"material":"PETG"}}],"has_more":False}
+        agent.load_print_history(self.page,2,35,"test",collection="files")
+        def start(printer, file_id, name, prepare, current):
+            self.assertTrue(current())
+            self.assertEqual((printer,file_id,name),(1,42,"cube.gcode"))
+            status = {"id":1,"model":"Anycubic Kobra S1","multi_color_box":[
+                {"slots":[{"type":"PLA","color":[10,20,30]}]}]}
+            with self.assertRaisesRegex(p.CloudError,"material does not match"):
+                prepare(status)
+            status["multi_color_box"][0]["slots"][0]["type"]="PETG"
+            _, ams = prepare(status)
+            self.assertEqual(ams["ams_box_mapping"][0]["material_type"],"PETG")
+            self.assertEqual(ams["ams_box_mapping"][0]["ams_index"],0)
+        self.api.start_cloud_file.side_effect = start
+        agent.print_listed_file(self.page,35,0,"test",1,0,True)
+        self.api.start_cloud_file.assert_called_once()
+        self.assertTrue(self.page.post_message.call_args.args[0]["file_print_ok"])
+        self.assertFalse(agent._sending_printers)
+
+    def test_cloud_print_requires_confirmation_and_rechecks_account(self):
+        agent = self.agent
+        agent.printers = [{"id":1,"model":"Anycubic Kobra S1"}]
+        self.api.cloud_files.side_effect = lambda _: {"page":2,"entries":[
+            {"name":"cube.gcode","_file_id":42}],"has_more":False}
+        agent.load_print_history(self.page,2,35,"test",collection="files")
+        agent.print_listed_file(self.page,35,0,"test",1,-1,False)
+        self.api.start_cloud_file.assert_not_called()
+        def changed(_):
+            self.state["token"]="new"
+            return {"entries":[{"name":"cube.gcode","_file_id":42}]}
+        self.api.cloud_files.side_effect = changed
+        agent.print_listed_file(self.page,35,0,"test",1,-1,True)
+        self.api.start_cloud_file.assert_not_called()
+        self.assertFalse(agent._sending_printers)
+
     def test_cloud_delete_requires_single_valid_id_and_confirmation(self):
         client = api.CloudApi()
         client.request = Mock(return_value={"code": 1, "data": ""})

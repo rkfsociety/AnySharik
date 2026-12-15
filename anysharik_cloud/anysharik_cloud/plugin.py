@@ -7,7 +7,7 @@
 # name = "AnySharik"
 # description = "Anycubic Cloud printer control, printing and telemetry. Full access in plugin Permissions recommended for stable operation."
 # author = "AnySharik"
-# version = "0.3.59"
+# version = "0.3.60"
 # ///
 from __future__ import annotations
 
@@ -24,7 +24,9 @@ import subprocess
 import sys
 import logging
 import threading
+import tempfile
 import time
+from types import SimpleNamespace
 import urllib.parse
 import zipfile
 from .camera import CameraSessions
@@ -46,6 +48,8 @@ from .gcode import extract_gcode
 
 _log = logging.getLogger(__name__)
 AGENT_ID = "anysharik_cloud"
+CLOUD_UPLOAD_LIMIT = 128 * 1024 * 1024
+CLOUD_UPLOAD_CHUNK = 192 * 1024
 _agent = None
 
 
@@ -251,10 +255,10 @@ class CloudPage(orca.pages.PagesPluginCapabilityBase):
                 return
             if unique:
                 agent._pending.add(key)
-            worker = (agent._collection_worker if key in ("history", "files", "delete_file")
+            worker = (agent._collection_worker if key in ("history", "files", "delete_file", "upload_begin", "upload_chunk", "upload_finish", "print_file")
                       else agent._poll_worker if key == "poll_status" else agent._ui_worker)
             request = dict(data)
-            if action in ("history", "files", "delete_file"):
+            if action in ("history", "files", "delete_file", "upload_begin", "upload_chunk", "upload_finish", "print_file"):
                 request["_history_token"] = load_state().get("token", "")
             if action == "axis":
                 request["expires"] = time.monotonic() + 10
@@ -264,7 +268,7 @@ class CloudPage(orca.pages.PagesPluginCapabilityBase):
         try:
             if agent is not _agent or agent._closed.is_set():
                 return
-            if action not in ("login", "load", "refresh", "logout", "select", "poll_status", "history", "files", "delete_file"):
+            if action not in ("login", "load", "refresh", "logout", "select", "poll_status", "history", "files", "delete_file", "upload_begin", "upload_chunk", "upload_finish", "print_file"):
                 if target != agent.selected:
                     raise CloudError("Printer changed. Please retry.")
             self._handle(agent, data, action, target)
@@ -296,6 +300,11 @@ class CloudPage(orca.pages.PagesPluginCapabilityBase):
             agent.load_print_history(self, data.get("page"), data.get("request_id"), data.get("_history_token"), collection=action)
         elif action == "delete_file":
             agent.delete_listed_file(self, data.get("request_id"), data.get("index"), data.get("_history_token"), data.get("confirmed") is True)
+        elif action in ("upload_begin", "upload_chunk", "upload_finish"):
+            agent.cloud_upload_message(self, action, data, data.get("_history_token"))
+        elif action == "print_file":
+            agent.print_listed_file(self, data.get("request_id"), data.get("index"), data.get("_history_token"),
+                                    data.get("printer_id"), data.get("slot"), data.get("confirmed") is True)
         elif action == "select":
             agent._stop_camera_sessions()
             pid = int(data.get("id") or 0)
@@ -392,6 +401,7 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
         self._file_preview_worker = ThreadPoolExecutor(max_workers=1)
         self._file_preview_marker = None
         self._file_snapshot = None
+        self._cloud_upload = None
         self._file_preview_future = None
         self._last_mqtt = None
         self._last_http = None
@@ -403,7 +413,7 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
         return "AnySharik printer agent"
 
     def get_agent_info(self):
-        return orca.printer_agent.AgentInfo(AGENT_ID, "AnySharik", "0.3.59", "Anycubic Cloud")
+        return orca.printer_agent.AgentInfo(AGENT_ID, "AnySharik", "0.3.60", "Anycubic Cloud")
 
     def _post(self, page, payload):
         if not self._closed.is_set() and page is not None:
@@ -438,6 +448,7 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
             self._collection_worker.shutdown(wait=False, cancel_futures=True)
             self._file_preview_marker = None
             self._file_snapshot = None
+            self._discard_cloud_upload()
             self._file_preview_worker.shutdown(wait=False, cancel_futures=True)
 
     def _cb(self, name, fn):
@@ -775,6 +786,9 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
 
     def cancel_file_previews(self, page, request_id):
         with self._lock:
+            upload = self._cloud_upload
+            if upload is not None and upload["page"] is page and upload["request"] == request_id:
+                self._discard_cloud_upload()
             snapshot = self._file_snapshot
             if snapshot is not None and snapshot[0] is page and snapshot[1] == request_id:
                 self._file_snapshot = None
@@ -809,6 +823,7 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
             if self._closed.is_set():
                 return
             self._file_preview_marker = marker
+            self._discard_cloud_upload()
             self._file_snapshot = None
             if self._file_preview_future is not None:
                 self._file_preview_future.cancel()
@@ -824,6 +839,7 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
                     if type(file_id) is int and file_id > 0 and entry.get("name"):
                         listed[index] = (file_id, entry["name"])
                         entry["can_delete"] = True
+                        entry["can_print"] = entry["name"].lower().endswith(".gcode")
                     if url:
                         urls.append((index, url))
             for entry in history["entries"] if collection == "history" else []:
@@ -897,6 +913,171 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
             respond("Deletion not confirmed. Refresh the list before trying again.")
             if isinstance(exc, AuthError):
                 self._handle_failure(page, token, exc)
+
+    def _discard_cloud_upload(self):
+        upload, self._cloud_upload = self._cloud_upload, None
+        if upload is not None:
+            try:
+                upload["directory"].cleanup()
+            except OSError:
+                _log.warning("Temporary cloud upload cleanup failed")
+
+    def cloud_upload_message(self, page, action, data, token):
+        request_id = data.get("request_id")
+        if type(request_id) is not int:
+            return
+
+        def current():
+            marker = self._file_preview_marker
+            return (not self._closed.is_set() and bool(token) and token == load_state().get("token")
+                    and marker is not None and marker[0] is page and marker[1] == request_id)
+
+        def reply(**fields):
+            if current():
+                self._post(page, {"upload_request": request_id, **fields})
+
+        finished = None
+        try:
+            with self._lock:
+                if not current():
+                    return
+                if action == "upload_begin":
+                    snapshot = self._file_snapshot
+                    if snapshot is None or snapshot[:3] != (page, request_id, token):
+                        raise CloudError("File list changed. Refresh and try again.")
+                    if self._cloud_upload is not None:
+                        raise CloudError("Another cloud upload is in progress")
+                    name, size = data.get("name"), data.get("size")
+                    if (not isinstance(name, str) or not 1 <= len(name) <= 180
+                            or not name.lower().endswith(".gcode")
+                            or any(ord(c) < 32 or c in '/\\\\:<>"|?*' for c in name)
+                            or name.startswith(".") or name.rstrip(" .") != name
+                            or name.split(".",1)[0].upper() in (
+                                "CON", "PRN", "AUX", "NUL",
+                                *(f"COM{i}" for i in range(1,10)),
+                                *(f"LPT{i}" for i in range(1,10)))
+                            or type(size) is not int or not 0 < size <= CLOUD_UPLOAD_LIMIT):
+                        raise CloudError("Choose a non-empty G-code file up to 128 MiB")
+                    DATA_DIR.mkdir(parents=True, exist_ok=True)
+                    directory = tempfile.TemporaryDirectory(prefix="cloud-upload-", dir=DATA_DIR)
+                    path = Path(directory.name) / name
+                    try:
+                        with path.open("xb"):
+                            pass
+                    except BaseException:
+                        directory.cleanup()
+                        raise
+                    self._cloud_upload = {"page": page, "request": request_id, "token": token,
+                                          "directory": directory, "path": path, "size": size, "offset": 0}
+                    reply(upload_offset=0)
+                    return
+
+                upload = self._cloud_upload
+                if upload is None or (upload["page"], upload["request"], upload["token"]) != (page, request_id, token):
+                    raise CloudError("Cloud upload session expired")
+                if action == "upload_chunk":
+                    encoded, offset = data.get("chunk"), data.get("offset")
+                    if (not isinstance(encoded, str) or len(encoded) > CLOUD_UPLOAD_CHUNK * 4 // 3
+                            or type(offset) is not int or offset != upload["offset"]):
+                        raise CloudError("Invalid cloud upload block")
+                    block = base64.b64decode(encoded, validate=True)
+                    if not block or len(block) > CLOUD_UPLOAD_CHUNK or offset + len(block) > upload["size"]:
+                        raise CloudError("Invalid cloud upload block")
+                    with upload["path"].open("ab") as stream:
+                        stream.write(block)
+                    upload["offset"] += len(block)
+                    reply(upload_offset=upload["offset"])
+                    return
+                if action != "upload_finish" or upload["offset"] != upload["size"]:
+                    raise CloudError("Incomplete cloud upload")
+                finished, self._cloud_upload = upload, None
+
+            # Never start printing here; this is a persistent cloud upload.
+            CloudApi(token).upload_and_print(0, finished["path"], start=False,
+                progress=lambda percent, message: reply(upload_progress=percent),
+                cancel=lambda: not current())
+            reply(upload_done=True, upload_message="File uploaded to Anycubic Cloud.")
+        except (CloudError, OSError, ValueError, TypeError) as exc:
+            with self._lock:
+                upload = self._cloud_upload
+                if upload is not None and (upload["page"], upload["request"]) == (page, request_id):
+                    self._discard_cloud_upload()
+            reply(upload_done=False, upload_message=str(exc) if isinstance(exc, CloudError)
+                  else "Cloud upload failed. Refresh the file list before retrying.")
+            if isinstance(exc, AuthError):
+                self._handle_failure(page, token, exc)
+        finally:
+            if finished is not None:
+                try:
+                    finished["directory"].cleanup()
+                except OSError:
+                    _log.warning("Temporary cloud upload cleanup failed")
+
+    def print_listed_file(self, page, request_id, index, token, printer_id, slot, confirmed=False):
+        if (type(request_id) is not int or type(index) is not int or type(printer_id) is not int
+                or type(slot) is not int or slot not in (-1, 0, 1, 2, 3) or confirmed is not True):
+            return
+        if self._closed.is_set() or not token or token != load_state().get("token"):
+            return
+
+        def respond(message, ok=False):
+            if not self._closed.is_set() and token == load_state().get("token"):
+                self._post(page, {"file_print_request": request_id, "file_print_ok": ok, "file_print_message": message})
+
+        with self._lock:
+            snapshot = self._file_snapshot
+            if (snapshot is None or snapshot[0] is not page or snapshot[1:3] != (request_id, token)
+                    or index not in snapshot[4]):
+                respond("File list changed. Refresh and try again.")
+                return
+            file_id, name = snapshot[4][index]
+            printer = self._find_printer(printer_id)
+            if not name.lower().endswith(".gcode") or not printer or printer.get("model") != "Anycubic Kobra S1":
+                respond("Cloud printing currently supports ready G-code for Kobra S1 only.")
+                return
+            if printer_id in self._sending_printers:
+                respond("A file is already being sent to this printer")
+                return
+            self._sending_printers.add(printer_id)
+            snapshot[4].pop(index)
+
+        def current():
+            return (not self._closed.is_set() and token == load_state().get("token")
+                    and self._file_snapshot is snapshot)
+
+        try:
+            api = CloudApi(token)
+            entry = next((e for e in api.cloud_files(snapshot[3])["entries"]
+                          if e.get("_file_id") == file_id and e.get("name") == name), None)
+            if entry is None or not current():
+                respond("File list changed. Refresh and try again.")
+                return
+            material = (entry.get("details") or {}).get("material", "").strip().upper()
+
+            def prepare(status):
+                if str(status.get("id")) != str(printer_id) or status.get("model") != "Anycubic Kobra S1":
+                    raise CloudError("Cloud printing currently supports ready G-code for Kobra S1 only.")
+                ace = bool(status.get("multi_color_box"))
+                if (ace and slot < 0) or (not ace and slot >= 0):
+                    raise CloudError("Select the installed material source.")
+                if slot >= 0:
+                    slots = _normalize_status(status).get("slots") or []
+                    actual = str(slots[slot].get("type") or "").strip().upper() if slot < len(slots) else ""
+                    if material and actual != material:
+                        raise CloudError("ACE material does not match the cloud file.")
+                params = SimpleNamespace(task_use_ams=slot >= 0, ams_mapping=[slot] if slot >= 0 else [])
+                return _build_anycubic_print_options(params, status)
+
+            api.start_cloud_file(printer_id, file_id, name, prepare, current)
+            respond("Cloud print started.", ok=True)
+        except CloudError as exc:
+            # Never retry automatically: a lost response may mean printing started.
+            respond(str(exc))
+            if isinstance(exc, AuthError):
+                self._handle_failure(page, token, exc)
+        finally:
+            with self._lock:
+                self._sending_printers.discard(printer_id)
 
     def _transport(self, raw):
         live = self._last_mqtt is not None and time.monotonic() - self._last_mqtt < 15
