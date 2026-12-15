@@ -262,12 +262,16 @@ class CloudApi:
             def field(key, limit):
                 value = job.get(key)
                 return str(value)[:limit] if isinstance(value, (str, int, float)) else ""
-            entries.append({
+            entry = {
                 "name": field("gcode_name", 512) or field("name", 512),
                 "printer_id": field("printer_id", 64),
                 "created": field("create_time", 64),
                 "state": label,
-            })
+            }
+            thumbnail = job.get("img") or job.get("thumbnail")
+            if isinstance(thumbnail, str) and 0 < len(thumbnail) <= 8192:
+                entry["_preview_url"] = thumbnail
+            entries.append(entry)
         return {"page": page, "entries": entries, "has_more": len(jobs) >= 20 and page < 10000}
 
     def cloud_storage(self):
@@ -322,6 +326,50 @@ class CloudApi:
                 entry["_preview_url"] = thumbnail
             entries.append(entry)
         return {"page": page, "entries": entries, "has_more": len(files) >= 20 and page < 10000}
+
+    def cloud_file_delete_blocker(self, file_id, name):
+        """Check fresh account-wide printer status before removing a saved file."""
+        unknown = "Cannot verify printer status. File deletion blocked."
+        active = "This file is used by an active print. File deletion blocked."
+        expected = _job_name(name)
+        if not expected:
+            return unknown
+        printers = self.request("GET", "/work/printer/getPrinters").get("data")
+        if not isinstance(printers, list):
+            return unknown
+        seen = set()
+        for printer in printers:
+            if not isinstance(printer, dict):
+                return unknown
+            pid = printer.get("id")
+            if type(pid) not in (int, str):
+                return unknown
+            pid = str(pid)
+            if not 1 <= len(pid) <= 20 or not pid.isascii() or not pid.isdecimal() or int(pid) <= 0:
+                return unknown
+            if pid in seen:
+                continue
+            seen.add(pid)
+            status = self.status(pid)
+            if not isinstance(status, dict) or str(status.get("id")) != pid:
+                return unknown
+            project = status.get("project")
+            online = str(status.get("device_status")) == "1"
+            idle = str(status.get("is_printing")) in ("0", "1")
+            if project is None or project == {}:
+                if not online or not idle:
+                    return unknown
+                continue
+            if not isinstance(project, dict):
+                return unknown
+            if str(project.get("print_status")) in ("2", "3") and online and idle:
+                continue
+            job_name = _job_name(project.get("gcode_name") or project.get("name"))
+            if str(project.get("file_id")) == str(file_id) or job_name == expected:
+                return active
+            if not job_name or not online or str(project.get("print_status")) not in {str(n) for n in PRINT_ACTIVE_STATES}:
+                return unknown
+        return None
 
     def delete_cloud_file(self, file_id):
         # The file manager uses a single account-owned cloud file ID, not a

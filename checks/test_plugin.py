@@ -79,6 +79,7 @@ class PluginTests(unittest.TestCase):
     def setUp(self):
         self.state = dict(token="test", email="fake", printer_id=1)
         self.api = Mock()
+        self.api.cloud_file_delete_blocker.return_value = None
         mocks = patch.multiple(p, load_state=self.state.copy, save_state=self.state.update,
                                CloudApi=Mock(return_value=self.api), MqttTelemetry=Mock())
         mocks.start()
@@ -719,6 +720,68 @@ class PluginTests(unittest.TestCase):
         agent.print_listed_file(self.page,35,0,"test",1,-1,True)
         self.api.start_cloud_file.assert_not_called()
         self.assertFalse(agent._sending_printers)
+
+    def test_delete_blocker_checks_all_printers(self):
+        client = api.CloudApi()
+        client.request = Mock(return_value={"data":[{"id":1},{"id":2}]})
+        idle = {"id":1,"device_status":1,"is_printing":1}
+        active = {"id":2,"device_status":1,"is_printing":2,
+                  "project":{"print_status":9,"name":"cube.GCODE"}}
+        client.status = Mock(side_effect=[idle,active])
+        self.assertIn("active print", client.cloud_file_delete_blocker(42,"Cube.gcode"))
+        self.assertEqual([c.args[0] for c in client.status.call_args_list],["1","2"])
+        client.status.side_effect = [idle,dict(active,project={"print_status":1,"name":"other","file_id":"42"})]
+        self.assertIn("active print", client.cloud_file_delete_blocker(42,"Cube.gcode"))
+        client.status.side_effect = [idle,dict(active,project={"print_status":1,"name":"other"})]
+        self.assertIsNone(client.cloud_file_delete_blocker(42,"Cube.gcode"))
+
+    def test_delete_blocker_rejects_unknown_printer_state(self):
+        client = api.CloudApi()
+        client.request = Mock(return_value={"data":[{"id":1}]})
+        for status in ({}, {"id":2}, {"id":1,"device_status":2},
+                       {"id":1,"device_status":1,"is_printing":2},
+                       {"id":1,"device_status":1,"project":{"print_status":1}},
+                       {"id":1,"device_status":1,"project":{"print_status":99,"name":"other"}}):
+            client.status = Mock(return_value=status)
+            self.assertIn("Cannot verify",client.cloud_file_delete_blocker(42,"cube.gcode"))
+        client.status.return_value = {"id":1,"device_status":1,"is_printing":1}
+        self.assertIsNone(client.cloud_file_delete_blocker(42,"cube.gcode"))
+
+    def test_cloud_delete_is_blocked_by_active_print(self):
+        self.api.cloud_files.side_effect = lambda _: {"page":2,"entries":[
+            {"name":"cube.gcode","_file_id":42}],"has_more":False}
+        self.agent.load_print_history(self.page,2,35,"test",collection="files")
+        self.api.cloud_file_delete_blocker.return_value = "This file is used by an active print. File deletion blocked."
+        self.agent.delete_listed_file(self.page,35,0,"test",True)
+        self.api.cloud_file_delete_blocker.assert_called_once_with(42,"cube.gcode")
+        self.api.delete_cloud_file.assert_not_called()
+        self.assertFalse(self.page.post_message.call_args.args[0]["file_delete_ok"])
+        self.assertFalse(self.agent._cloud_delete_in_progress)
+
+    def test_cloud_delete_rejects_concurrent_submission(self):
+        self.api.cloud_files.return_value = {"page":2,"entries":[
+            {"name":"cube.gcode","_file_id":42}],"has_more":False}
+        self.agent.load_print_history(self.page,2,35,"test",collection="files")
+        self.agent._sending_printers.add(1)
+        self.agent.delete_listed_file(self.page,35,0,"test",True)
+        self.api.delete_cloud_file.assert_not_called()
+        self.api.cloud_file_delete_blocker.assert_not_called()
+
+    def test_history_preview_uses_existing_background_loader(self):
+        client = api.CloudApi()
+        url = "https://cloud-slice-prod.s3.us-east-2.amazonaws.com/cube.png?signature=private"
+        client.request = Mock(return_value={"data":[{"gcode_name":"cube","img":url,"printer_id":1,"print_status":2}]})
+        history = client.print_history()
+        self.assertEqual(history["entries"][0]["_preview_url"],url)
+        self.api.print_history.return_value = history
+        self.agent._file_preview_worker = Mock()
+        self.agent.load_print_history(self.page,1,42,"test")
+        message = self.page.post_message.call_args.args[0]
+        self.assertNotIn("_preview_url",message["history"]["entries"][0])
+        fn, marker, token, urls = self.agent._file_preview_worker.submit.call_args.args
+        with patch.object(p,"project_thumbnail",return_value="data:image/png;base64,abc"):
+            fn(marker,token,urls)
+        self.assertEqual(self.page.post_message.call_args.args[0]["file_preview_request"],42)
 
     def test_cloud_delete_requires_single_valid_id_and_confirmation(self):
         client = api.CloudApi()

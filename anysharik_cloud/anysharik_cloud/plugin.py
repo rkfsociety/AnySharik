@@ -7,7 +7,7 @@
 # name = "AnySharik"
 # description = "Anycubic Cloud printer control, printing and telemetry. Full access in plugin Permissions recommended for stable operation."
 # author = "AnySharik"
-# version = "0.3.66"
+# version = "0.3.67"
 # ///
 from __future__ import annotations
 
@@ -394,6 +394,7 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
         self._discovery_pending = set()
         self._pending = set()
         self._sending_printers = set()
+        self._cloud_delete_in_progress = False
         self._mqtt_fields = {}
         self._ui_worker = ThreadPoolExecutor(max_workers=1)
         self._poll_worker = ThreadPoolExecutor(max_workers=1)
@@ -413,7 +414,7 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
         return "AnySharik printer agent"
 
     def get_agent_info(self):
-        return orca.printer_agent.AgentInfo(AGENT_ID, "AnySharik", "0.3.66", "Anycubic Cloud")
+        return orca.printer_agent.AgentInfo(AGENT_ID, "AnySharik", "0.3.67", "Anycubic Cloud")
 
     def _post(self, page, payload):
         if not self._closed.is_set() and page is not None:
@@ -832,16 +833,16 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
             history = api.cloud_files(number) if collection == "files" else api.print_history(number)
             urls = []
             listed = {}
-            if collection == "files":
-                for index, entry in enumerate(history["entries"]):
-                    url = entry.pop("_preview_url", None)
+            for index, entry in enumerate(history["entries"]):
+                url = entry.pop("_preview_url", None)
+                if url:
+                    urls.append((index, url))
+                if collection == "files":
                     file_id = entry.pop("_file_id", None)
                     if type(file_id) is int and file_id > 0 and entry.get("name"):
                         listed[index] = (file_id, entry["name"])
                         entry["can_delete"] = True
                         entry["can_print"] = entry["name"].lower().endswith(".gcode")
-                    if url:
-                        urls.append((index, url))
             for entry in history["entries"] if collection == "history" else []:
                 printer_id = entry["printer_id"]
                 printer = next((p for p in self.printers if str(p.get("id")) == printer_id), None)
@@ -887,6 +888,9 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
                 self._post(page, {"file_delete_request": request_id,
                                   "file_delete_ok": ok, "file_delete_message": message})
         with self._lock:
+            if self._sending_printers or self._cloud_delete_in_progress:
+                respond("Cannot verify printer status. File deletion blocked.")
+                return
             snapshot = self._file_snapshot
             if (snapshot is None or snapshot[0] is not page or snapshot[1] != request_id
                     or snapshot[2] != token or index not in snapshot[4]):
@@ -894,6 +898,7 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
             else:
                 file_id, name = snapshot[4].pop(index)
                 number = snapshot[3]
+                self._cloud_delete_in_progress = True
         if snapshot is None:
             respond("File list changed. Refresh and try again.")
             return
@@ -907,12 +912,22 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
             with self._lock:
                 if self._closed.is_set() or self._file_snapshot is not snapshot or token != load_state().get("token"):
                     return
+            blocker = api.cloud_file_delete_blocker(file_id, name)
+            if blocker:
+                respond(blocker)
+                return
+            with self._lock:
+                if self._closed.is_set() or self._file_snapshot is not snapshot or token != load_state().get("token"):
+                    return
             api.delete_cloud_file(file_id)
             respond("Cloud file deleted.", ok=True)
         except CloudError as exc:
             respond("Deletion not confirmed. Refresh the list before trying again.")
             if isinstance(exc, AuthError):
                 self._handle_failure(page, token, exc)
+        finally:
+            with self._lock:
+                self._cloud_delete_in_progress = False
 
     def _discard_cloud_upload(self):
         upload, self._cloud_upload = self._cloud_upload, None
@@ -1034,6 +1049,9 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
             printer = self._find_printer(printer_id)
             if not name.lower().endswith(".gcode") or not printer or printer.get("model") != "Anycubic Kobra S1":
                 respond("Cloud printing currently supports ready G-code for Kobra S1 only.")
+                return
+            if self._cloud_delete_in_progress:
+                respond("Cloud file deletion is in progress. Please retry.")
                 return
             if printer_id in self._sending_printers:
                 respond("A file is already being sent to this printer")
@@ -1278,12 +1296,14 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
         if not printer_id or (self.printers and not self._find_printer(printer_id)):
             return -7002
         with self._lock:
+            deleting = self._cloud_delete_in_progress
             already_sending = printer_id in self._sending_printers
-            if not already_sending:
+            if not already_sending and not deleting:
                 self._sending_printers.add(printer_id)
-        if already_sending:
+        if already_sending or deleting:
             if update_fn:
-                update_fn(1, 0, "A file is already being sent to this printer")
+                update_fn(1, 0, "Cloud file deletion is in progress. Please retry." if deleting
+                          else "A file is already being sent to this printer")
             return -1
         tmp = None
         try:

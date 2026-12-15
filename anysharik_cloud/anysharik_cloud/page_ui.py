@@ -1749,6 +1749,7 @@ button.danger.armed:hover:not(:disabled) {
   background: radial-gradient(ellipse at 50% 30%,var(--surface-elevated),var(--surface-2)); color:var(--muted); overflow:hidden; }
 .history-file-preview svg { width:24px; height:24px; opacity:.65; }
 .history-file-preview img { width:100%; height:100%; object-fit:contain; }
+#history-modal[data-mode="history"] .history-file-preview { width:44px; height:44px; }
 .history-filters .history-order { flex:0 1 190px; }
 @media(max-width:600px) {
   #history-modal .modal { width:100%; height:calc(100vh - 32px); padding:12px; }
@@ -2534,6 +2535,9 @@ body .history-filters input:focus,body .history-filters select:focus { outline:2
 <script>
 const q = id => document.getElementById(id);
 const ru = {
+  "Cannot verify printer status. File deletion blocked.":"Не удалось проверить состояние принтеров. Удаление файла заблокировано.",
+  "This file is used by an active print. File deletion blocked.":"Файл используется активным заданием. Удаление заблокировано.",
+  "Cloud file deletion is in progress. Please retry.":"Выполняется удаление облачного файла. Повторите попытку.",
   "Find in cloud":"Найти в облаке","Clear filters":"Сбросить фильтры",
   "Newest first":"Сначала новые","Oldest first":"Сначала старые",
   "Searching saved files by name. Check the file before printing.":"Поиск сохранённых файлов по имени. Проверьте файл перед печатью.",
@@ -3019,7 +3023,7 @@ function renderHistory() {
       const index = h.entries.indexOf(entry);
       appendFileActions(appendFilePreview(name,entry,index),entry,index);
     } else {
-      name.textContent = entry.name || t("Unknown file");
+      const description = appendFilePreview(name,entry,h.entries.indexOf(entry));
       if (entry.name && (entry.state === "Completed" || entry.state === "Stopped")) {
         const actions = document.createElement("div"), find = document.createElement("button");
         actions.className = "history-file-actions";
@@ -3028,7 +3032,7 @@ function renderHistory() {
         find.disabled = collectionBusy();
         find.onclick = ()=>findHistoryFile(entry);
         actions.append(find);
-        name.append(actions);
+        description.append(actions);
       }
     }
     const printer = document.createElement("td");
@@ -4056,7 +4060,7 @@ orca.onMessage(d => {
     return;
   }
   if (d.file_preview_request !== undefined) {
-    if (app.auth && app.historyMode === "files" && d.file_preview_request === app.history.request && q("history-modal").classList.contains("open")
+    if (app.auth && d.file_preview_request === app.history.request && q("history-modal").classList.contains("open")
         && Number.isInteger(d.file_preview_index) && app.history.entries[d.file_preview_index]) {
       const entry = app.history.entries[d.file_preview_index];
       entry.preview = d.file_preview;
