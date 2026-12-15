@@ -1,3 +1,4 @@
+import base64
 import io
 import os
 import json
@@ -722,6 +723,66 @@ class PluginTests(unittest.TestCase):
         self.assertEqual(order["data"]["file_id"],42)
         self.assertEqual(order["data"]["is_delete_file"],0)
         client._wait_for_print.assert_called_once_with(1,"cube.gcode",{"7"})
+
+    def test_cloud_upload_extracts_single_plate_without_archive_paths(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "Куб.gcode.3mf"
+            with zipfile.ZipFile(src, "w") as archive:
+                archive.writestr("Metadata/plate_1.gcode", b"G28\nG1")
+            dest = p.extract_cloud_upload(src, 64)
+            self.assertEqual(dest.name, "Куб.gcode")
+            self.assertEqual(dest.read_bytes(), b"G28\nG1")
+            dest.unlink()
+            with self.assertRaises(p.CloudError):
+                p.extract_cloud_upload(src, 2)
+            with zipfile.ZipFile(src, "a") as archive:
+                archive.writestr("Metadata/plate_2.gcode", b"G1")
+            with self.assertRaises(p.CloudError):
+                p.extract_cloud_upload(src, 64)
+
+    def test_cloud_upload_sliced_3mf_integration(self):
+        agent = self.agent
+        self.api.cloud_files.return_value = {"page":2,"entries":[],"has_more":False}
+        agent.load_print_history(self.page,2,35,"test",collection="files")
+        data = io.BytesIO()
+        with zipfile.ZipFile(data,"w") as archive:
+            archive.writestr("Metadata/plate_1.gcode",b"G28\nG1")
+        raw = data.getvalue()
+        with tempfile.TemporaryDirectory() as tmp, patch.object(p,"DATA_DIR",Path(tmp)):
+            agent.cloud_upload_message(self.page,"upload_begin",
+                {"request_id":35,"name":"cube.gcode.3mf","size":len(raw)},"test")
+            agent.cloud_upload_message(self.page,"upload_chunk",
+                {"request_id":35,"offset":0,"chunk":base64.b64encode(raw).decode()},"test")
+            def upload(printer,path,**kwargs):
+                self.assertEqual(printer,0)
+                self.assertFalse(kwargs["start"])
+                self.assertEqual(path.name,"cube.gcode")
+                self.assertEqual(path.read_bytes(),b"G28\nG1")
+            self.api.upload_and_print.side_effect = upload
+            agent.cloud_upload_message(self.page,"upload_finish",{"request_id":35},"test")
+            self.api.upload_and_print.assert_called_once()
+            self.assertTrue(self.page.post_message.call_args.args[0]["upload_done"])
+            self.assertEqual(list(Path(tmp).iterdir()),[])
+
+    def test_cloud_print_sources_exclude_empty_slots_and_allow_external(self):
+        agent = self.agent
+        status = {"id":1,"model":"Anycubic Kobra S1",
+                  "external_shelves":{"type":"PETG","color":[10,20,30]},
+                  "multi_color_box":[{"slots":[{"type":"PLA","color":[10,20,30]},
+                     {"type":"PETG","status":4,"color":[10,20,30]}]}]}
+        sources = agent._cloud_material_sources(status)
+        self.assertEqual([(s["slot"],s["material"]) for s in sources],[(-1,"PETG"),(0,"PLA")])
+        agent.printers = [{"id":1,"model":"Anycubic Kobra S1"}]
+        self.api.cloud_files.return_value = {"page":2,"entries":[
+            {"name":"cube.gcode","_file_id":42}],"has_more":False}
+        agent.load_print_history(self.page,2,35,"test",collection="files")
+        self.api._require_idle_printer.return_value = status
+        agent.cloud_print_sources(self.page,35,7,1,"test")
+        self.assertEqual(self.page.post_message.call_args.args[0]["sources"],sources)
+        self.api._require_idle_printer.assert_called_once_with(1)
+        agent.cancel_file_previews(self.page,35)
+        agent.cloud_print_sources(self.page,35,8,1,"test")
+        self.api._require_idle_printer.assert_called_once()
 
     def test_cloud_print_checks_live_ace_material(self):
         agent = self.agent

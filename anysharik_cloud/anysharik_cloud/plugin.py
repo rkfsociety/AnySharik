@@ -7,7 +7,7 @@
 # name = "AnySharik"
 # description = "Anycubic Cloud printer control, printing and telemetry. Full access in plugin Permissions recommended for stable operation."
 # author = "AnySharik"
-# version = "0.3.68"
+# version = "0.3.69"
 # ///
 from __future__ import annotations
 
@@ -44,7 +44,7 @@ from .telemetry import (
     _build_anycubic_print_options, _build_orca_push_status, _build_orca_version_msg,
     _extract_device_info, _hex_to_rgb, _normalize_status, _parse_ams_mapping, _to_number,
 )
-from .gcode import extract_gcode
+from .gcode import extract_gcode, extract_cloud_upload
 
 _log = logging.getLogger(__name__)
 AGENT_ID = "anysharik_cloud"
@@ -255,10 +255,10 @@ class CloudPage(orca.pages.PagesPluginCapabilityBase):
                 return
             if unique:
                 agent._pending.add(key)
-            worker = (agent._collection_worker if key in ("history", "files", "delete_file", "upload_begin", "upload_chunk", "upload_finish", "print_file")
+            worker = (agent._collection_worker if key in ("history", "files", "delete_file", "upload_begin", "upload_chunk", "upload_finish", "print_file", "print_sources")
                       else agent._poll_worker if key == "poll_status" else agent._ui_worker)
             request = dict(data)
-            if action in ("history", "files", "delete_file", "upload_begin", "upload_chunk", "upload_finish", "print_file"):
+            if action in ("history", "files", "delete_file", "upload_begin", "upload_chunk", "upload_finish", "print_file", "print_sources"):
                 request["_history_token"] = load_state().get("token", "")
             if action in ("history", "files"):
                 marker = (self, request.get("request_id"))
@@ -272,7 +272,7 @@ class CloudPage(orca.pages.PagesPluginCapabilityBase):
         try:
             if agent is not _agent or agent._closed.is_set():
                 return
-            if action not in ("login", "load", "refresh", "logout", "select", "poll_status", "history", "files", "delete_file", "upload_begin", "upload_chunk", "upload_finish", "print_file"):
+            if action not in ("login", "load", "refresh", "logout", "select", "poll_status", "history", "files", "delete_file", "upload_begin", "upload_chunk", "upload_finish", "print_file", "print_sources"):
                 if target != agent.selected:
                     raise CloudError("Printer changed. Please retry.")
             self._handle(agent, data, action, target)
@@ -307,6 +307,9 @@ class CloudPage(orca.pages.PagesPluginCapabilityBase):
             agent.delete_listed_file(self, data.get("request_id"), data.get("index"), data.get("_history_token"), data.get("confirmed") is True)
         elif action in ("upload_begin", "upload_chunk", "upload_finish"):
             agent.cloud_upload_message(self, action, data, data.get("_history_token"))
+        elif action == "print_sources":
+            agent.cloud_print_sources(self, data.get("request_id"), data.get("selection_id"),
+                                      data.get("printer_id"), data.get("_history_token"))
         elif action == "print_file":
             agent.print_listed_file(self, data.get("request_id"), data.get("index"), data.get("_history_token"),
                                     data.get("printer_id"), data.get("slot"), data.get("confirmed") is True)
@@ -420,7 +423,7 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
         return "AnySharik printer agent"
 
     def get_agent_info(self):
-        return orca.printer_agent.AgentInfo(AGENT_ID, "AnySharik", "0.3.68", "Anycubic Cloud")
+        return orca.printer_agent.AgentInfo(AGENT_ID, "AnySharik", "0.3.69", "Anycubic Cloud")
 
     def _post(self, page, payload):
         if not self._closed.is_set() and page is not None:
@@ -983,7 +986,7 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
                         raise CloudError("Another cloud upload is in progress")
                     name, size = data.get("name"), data.get("size")
                     if (not isinstance(name, str) or not 1 <= len(name) <= 180
-                            or not name.lower().endswith(".gcode")
+                            or not name.lower().endswith((".gcode", ".gcode.3mf"))
                             or any(ord(c) < 32 or c in '/\\\\:<>"|?*' for c in name)
                             or name.startswith(".") or name.rstrip(" .") != name
                             or name.split(".",1)[0].upper() in (
@@ -991,7 +994,7 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
                                 *(f"COM{i}" for i in range(1,10)),
                                 *(f"LPT{i}" for i in range(1,10)))
                             or type(size) is not int or not 0 < size <= CLOUD_UPLOAD_LIMIT):
-                        raise CloudError("Choose a non-empty G-code file up to 128 MiB")
+                        raise CloudError("Choose a non-empty G-code or sliced G-code.3MF file up to 128 MiB")
                     DATA_DIR.mkdir(parents=True, exist_ok=True)
                     directory = tempfile.TemporaryDirectory(prefix="cloud-upload-", dir=DATA_DIR)
                     path = Path(directory.name) / name
@@ -1027,7 +1030,8 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
                 finished, self._cloud_upload = upload, None
 
             # Never start printing here; this is a persistent cloud upload.
-            CloudApi(token).upload_and_print(0, finished["path"], start=False,
+            path = extract_cloud_upload(finished["path"], CLOUD_UPLOAD_LIMIT, lambda: not current())
+            CloudApi(token).upload_and_print(0, path, start=False,
                 progress=lambda percent, message: reply(upload_progress=percent),
                 cancel=lambda: not current())
             reply(upload_done=True, upload_message="File uploaded to Anycubic Cloud.")
@@ -1046,6 +1050,56 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
                     finished["directory"].cleanup()
                 except OSError:
                     _log.warning("Temporary cloud upload cleanup failed")
+
+    @staticmethod
+    def _cloud_material_sources(status):
+        try:
+            norm = _normalize_status(status)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise CloudError("Cannot verify material sources. Refresh and try again.") from exc
+        sources = []
+        ext = norm.get("external_spool")
+        # Older firmware can omit external spool metadata. Preserve the existing
+        # manual confirmation path only when no ACE or external status is known.
+        if isinstance(ext, dict):
+            kind = str(ext.get("type") or "").strip()
+            if kind and kind.lower() != "empty":
+                sources.append({"slot": -1, "material": kind, "color": ext.get("color") or ""})
+        elif not status.get("multi_color_box"):
+            sources.append({"slot": -1, "material": "", "color": ""})
+        for i, tray in enumerate((norm.get("slots") or [])[:4]):
+            kind = str(tray.get("type") or "").strip()
+            if kind and kind.lower() != "empty" and tray.get("color"):
+                sources.append({"slot": i, "material": kind, "color": tray["color"]})
+        return sources
+
+    def cloud_print_sources(self, page, request_id, selection_id, printer_id, token):
+        if (type(request_id) is not int or type(selection_id) is not int
+                or type(printer_id) is not int or not token):
+            return
+        snapshot = self._file_snapshot
+        def current():
+            return (not self._closed.is_set() and self._file_snapshot is snapshot
+                    and snapshot is not None and snapshot[0] is page
+                    and snapshot[1:3] == (request_id, token) and token == load_state().get("token"))
+        if not current():
+            return
+        payload = {"sources_request": request_id, "sources_selection": selection_id,
+                   "sources_printer": printer_id, "sources": []}
+        try:
+            printer = self._find_printer(printer_id)
+            if not printer or printer.get("model") != "Anycubic Kobra S1":
+                raise CloudError("Cloud printing currently supports ready G-code for Kobra S1 only.")
+            status = CloudApi(token)._require_idle_printer(printer_id)
+            if status.get("model") != "Anycubic Kobra S1":
+                raise CloudError("Cloud printing currently supports ready G-code for Kobra S1 only.")
+            payload["sources"] = self._cloud_material_sources(status)
+        except CloudError as exc:
+            payload["sources_error"] = str(exc)
+            if isinstance(exc, AuthError):
+                self._handle_failure(page, token, exc)
+        if current():
+            self._post(page, payload)
 
     def print_listed_file(self, page, request_id, index, token, printer_id, slot, confirmed=False):
         if (type(request_id) is not int or type(index) is not int or type(printer_id) is not int
@@ -1094,14 +1148,13 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
             def prepare(status):
                 if str(status.get("id")) != str(printer_id) or status.get("model") != "Anycubic Kobra S1":
                     raise CloudError("Cloud printing currently supports ready G-code for Kobra S1 only.")
-                ace = bool(status.get("multi_color_box"))
-                if (ace and slot < 0) or (not ace and slot >= 0):
+                source = next((s for s in self._cloud_material_sources(status) if s["slot"] == slot), None)
+                if source is None:
                     raise CloudError("Select the installed material source.")
-                if slot >= 0:
-                    slots = _normalize_status(status).get("slots") or []
-                    actual = str(slots[slot].get("type") or "").strip().upper() if slot < len(slots) else ""
-                    if material and actual != material:
-                        raise CloudError("ACE material does not match the cloud file.")
+                actual = source["material"].strip().upper()
+                if material and actual and actual != material:
+                    raise CloudError("ACE material does not match the cloud file." if slot >= 0
+                                     else "External spool material does not match the cloud file.")
                 params = SimpleNamespace(task_use_ams=slot >= 0, ams_mapping=[slot] if slot >= 0 else [])
                 return _build_anycubic_print_options(params, status)
 

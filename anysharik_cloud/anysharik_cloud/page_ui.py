@@ -2340,8 +2340,8 @@ body .history-filters input:focus,body .history-filters select:focus { outline:2
     </div>
     <div id="history-notice" role="status"></div>
     <div class="history-toolbar">
-      <button id="cloud-upload-button" class="primary" onclick="q('cloud-upload-input').click()" hidden>Upload G-code</button>
-      <input id="cloud-upload-input" type="file" accept=".gcode" hidden onchange="beginCloudUpload(this)">
+      <button id="cloud-upload-button" class="primary" onclick="q('cloud-upload-input').click()" hidden>Upload G-code / sliced 3MF</button>
+      <input id="cloud-upload-input" type="file" accept=".gcode,.3mf" hidden onchange="beginCloudUpload(this)">
       <button id="history-refresh" onclick="requestHistory(app.history.page)">Refresh</button>
       <span id="history-count"></span>
       <button id="history-clear" type="button" onclick="clearHistoryFilters()">Clear filters</button>
@@ -2536,6 +2536,16 @@ body .history-filters input:focus,body .history-filters select:focus { outline:2
 <script>
 const q = id => document.getElementById(id);
 const ru = {
+  "Upload G-code / sliced 3MF":"Загрузить G-code / нарезанный 3MF",
+  "Choose a non-empty G-code or sliced G-code.3MF file up to 128 MiB":"Выберите непустой G-code или нарезанный G-code.3MF до 128 МиБ",
+  "Choose a sliced 3MF containing exactly one G-code plate":"Выберите нарезанный 3MF с одной пластиной G-code",
+  "Extracted G-code exceeds the upload limit or is empty":"Извлечённый G-code пуст или превышает лимит загрузки",
+  "Invalid sliced 3MF archive":"Некорректный архив нарезанного 3MF",
+  "Checking material sources…":"Проверка источников пластика…",
+  "Cannot verify material sources. Refresh and try again.":"Не удалось проверить источники пластика. Обновите список и повторите попытку.",
+  "No compatible material source":"Нет подходящего источника пластика",
+  "Material unknown":"Материал неизвестен",
+  "External spool material does not match the cloud file.":"Материал внешней катушки не соответствует файлу.",
   "Search all cloud files":"Поиск по всему облаку",
   "Search results across cloud pages. Check the file before printing.":"Результаты поиска по страницам облака. Проверьте файл перед печатью.",
   "Search limit reached. Results may be incomplete. Use a more specific name or browse cloud pages.":"Достигнут лимит поиска. Результаты могут быть неполными. Уточните имя или просмотрите страницы облака.",
@@ -2865,8 +2875,8 @@ function beginCloudUpload(input) {
   const file = input.files && input.files[0];
   input.value = "";
   if (!file || !app.auth || collectionBusy() || app.history.loading || app.historyMode !== "files") return;
-  if (!/\.gcode$/i.test(file.name) || !file.size || file.size > 128*1024*1024) {
-    app.fileDelete.notice = "Choose a non-empty G-code file up to 128 MiB";
+  if (!/\.gcode(?:\.3mf)?$/i.test(file.name) || !file.size || file.size > 128*1024*1024) {
+    app.fileDelete.notice = "Choose a non-empty G-code or sliced G-code.3MF file up to 128 MiB";
     renderHistory();
     return;
   }
@@ -2898,6 +2908,7 @@ async function sendCloudUploadBlock(offset) {
     renderHistory();
   }
 }
+let cloudSourceSelection = 0, cloudSourceReceiver = null;
 function appendCloudPrintControls(actions, entry, index) {
   if (!entry.can_print) return;
   const button = (label,fn) => {
@@ -2918,17 +2929,47 @@ function appendCloudPrintControls(actions, entry, index) {
   for (const p of app.printers.filter(p=>p.online && p.model === "Anycubic Kobra S1"))
     printer.add(new Option(p.name || p.model,String(p.id)));
   source.add(new Option(t("Select material source"),""));
-  source.add(new Option(t("External spool"),"-1"));
-  for (let i=0;i<4;i++) source.add(new Option("ACE "+(i+1),String(i)));
-  printer.disabled = source.disabled = collectionBusy();
+  printer.disabled = collectionBusy();
+  source.disabled = true;
+  const sourceNotice = document.createElement("span");
+  sourceNotice.className = "history-meta";
+  printer.onchange = () => {
+    const selection = ++cloudSourceSelection, request = app.history.request;
+    source.replaceChildren(new Option(t("Select material source"),""));
+    source.disabled = true;
+    check.checked = false;
+    sourceNotice.textContent = "";
+    if (!printer.value) return;
+    sourceNotice.textContent = t("Checking material sources…");
+    cloudSourceReceiver = d => {
+      if (!source.isConnected || d.sources_request !== request || d.sources_selection !== selection ||
+          Number(printer.value) !== d.sources_printer || app.history.request !== request) return;
+      if (d.sources_error) {
+        sourceNotice.textContent = t(d.sources_error);
+        return;
+      }
+      const material = String(entry.details?.material || "").trim().toUpperCase();
+      for (const tray of Array.isArray(d.sources) ? d.sources : []) {
+        const actual = String(tray.material || "").trim();
+        if (material && actual && material !== actual.toUpperCase()) continue;
+        const label = (tray.slot === -1 ? t("External spool") : "ACE "+(tray.slot+1))
+          + " · " + (actual || t("Material unknown"));
+        source.add(new Option(label,String(tray.slot)));
+      }
+      source.disabled = source.options.length <= 1;
+      sourceNotice.textContent = source.disabled ? t("No compatible material source") : "";
+      if (source.options.length === 2) source.selectedIndex = 1;
+    };
+    orca.postMessage({action:"print_sources",request_id:request,selection_id:selection,printer_id:Number(printer.value)});
+  };
   const label = document.createElement("label"), check = document.createElement("input");
   label.className = "history-print-confirm";
   check.type = "checkbox";
   check.disabled = collectionBusy();
   label.append(check,document.createTextNode(t("Confirm that this single-material G-code matches the selected Kobra S1, nozzle and loaded filament, and the bed is clear.")));
-  actions.append(printer,source,label);
+  actions.append(printer,source,sourceNotice,label);
   button(app.filePrint.pending ? "Starting cloud print…" : "Confirm print",()=>{
-    if (!app.auth || collectionBusy() || !printer.value || source.value === "" || !check.checked) {
+    if (!app.auth || collectionBusy() || !printer.value || source.disabled || source.value === "" || !check.checked) {
       app.fileDelete.notice = "Confirm that this single-material G-code matches the selected Kobra S1, nozzle and loaded filament, and the bed is clear.";
       q("history-notice").textContent = t(app.fileDelete.notice);
       return;
@@ -4051,6 +4092,11 @@ orca.onMessage(d => {
       q("history-notice").textContent = t("Preparing file…") + " " + Math.floor(100*d.upload_offset/app.fileUpload.file.size) + "%";
       sendCloudUploadBlock(d.upload_offset);
     }
+    return;
+  }
+  if (d.sources_request !== undefined) {
+    if (app.auth && app.historyMode === "files" && q("history-modal").classList.contains("open") && cloudSourceReceiver)
+      cloudSourceReceiver(d);
     return;
   }
   if (d.file_print_request !== undefined) {
