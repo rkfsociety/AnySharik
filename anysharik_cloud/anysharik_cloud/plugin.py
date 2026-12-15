@@ -7,7 +7,7 @@
 # name = "AnySharik"
 # description = "Anycubic Cloud printer control, printing and telemetry. Full access in plugin Permissions recommended for stable operation."
 # author = "AnySharik"
-# version = "0.3.70"
+# version = "0.3.71"
 # ///
 from __future__ import annotations
 
@@ -15,6 +15,7 @@ import base64
 import hashlib
 import http.client
 import json
+import math
 import os
 import shlex
 import shutil
@@ -29,7 +30,7 @@ import time
 from types import SimpleNamespace
 import urllib.parse
 import zipfile
-from .camera import CameraSessions
+from .camera import CameraSessions, SnapshotRelay
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -38,13 +39,13 @@ import orca
 from . import _remove_tree
 from .cloud_api import AuthError, CloudApi, CloudError, can_move, check_cancel, project_thumbnail
 from .cloud_mqtt import MqttTelemetry
-from .storage import DATA_DIR, LOGIN_PROFILE_DIR, ROOT, load_state, save_state
+from .storage import DATA_DIR, LOGIN_PROFILE_DIR, ROOT, load_state, save_state, save_export_passport
 from .page_ui import PAGE
 from .telemetry import (
     _build_anycubic_print_options, _build_orca_push_status, _build_orca_version_msg,
     _extract_device_info, _hex_to_rgb, _normalize_status, _parse_ams_mapping, _to_number,
 )
-from .gcode import extract_gcode, extract_cloud_upload
+from .gcode import extract_gcode, extract_cloud_upload, build_export_passport
 
 _log = logging.getLogger(__name__)
 AGENT_ID = "anysharik_cloud"
@@ -245,6 +246,9 @@ class CloudPage(orca.pages.PagesPluginCapabilityBase):
         agent = _agent
         if agent is None:
             return
+        if action == "camera_native_frame":
+            agent.native_camera_frame(self, data)
+            return
         if action == "collection_close":
             agent.cancel_file_previews(self, data.get("request_id"))
             return
@@ -331,20 +335,52 @@ class CloudPage(orca.pages.PagesPluginCapabilityBase):
             if not token or not target or not agent._find_printer(target):
                 raise CloudError("Connect Anycubic Cloud and select a printer first.")
             cred = CloudApi(token).open_camera(target)
+            with agent._lock:
+                if agent._closed.is_set() or token != load_state().get("token") or target != agent.selected:
+                    return
+                agent._camera_offer_ticket = (self, target, token, cred)
             agent._post(self, {"device_id": target, "camera_credentials": cred})
         elif action == "camera_offer":
             if not isinstance(data.get("sdp"), str) or not isinstance(data.get("credentials"), dict):
                 raise CloudError("Invalid camera offer")
+            token = load_state().get("token", "")
+            with agent._lock:
+                ticket = agent._camera_offer_ticket
+                if (not token or target != agent.selected or not agent._find_printer(target)
+                        or ticket is None or ticket[0] is not self or ticket[1:3] != (target, token)
+                        or ticket[3] != data["credentials"]):
+                    raise CloudError("Printer changed. Please retry.")
+                agent._camera_offer_ticket = None
             if agent._camera_sessions is None:
                 agent._camera_sessions = CameraSessions()
-            answer = agent._camera_sessions.offer(str(data.get("session_id") or target),
-                                            data["credentials"], data["sdp"],
-                                            data.get("candidates") or [])
+            sid = str(data.get("session_id") or target)
+            sessions = agent._camera_sessions
+            answer = sessions.offer(sid, ticket[3], data["sdp"], data.get("candidates") or [])
+            with agent._lock:
+                stale = (agent._closed.is_set() or token != load_state().get("token")
+                         or target != agent.selected or sessions is not agent._camera_sessions)
+                if not stale:
+                    agent._stop_native_camera()
+                    agent._camera_binding = (self, target, sid, token)
+            if stale:
+                sessions.close(sid)
+                return
             agent._post(self, {"device_id": target, "camera_answer": answer,
-                               "camera_session_id": str(data.get("session_id") or target)})
+                               "camera_session_id": sid})
+        elif action == "camera_native_toggle":
+            agent.native_camera_toggle(self, target, data)
         elif action == "camera_close":
+            sid = str(data.get("session_id") or target)
+            with agent._lock:
+                ticket = agent._camera_offer_ticket
+                if ticket is not None and ticket[0] is self:
+                    agent._camera_offer_ticket = None
+                binding = agent._camera_binding
+                if binding is not None and binding[0] is self and binding[2] == sid:
+                    agent._stop_native_camera()
+                    agent._camera_binding = None
             if agent._camera_sessions:
-                agent._camera_sessions.close(str(data.get("session_id") or target))
+                agent._camera_sessions.close(sid)
         elif action == "axis":
             token = load_state().get("token")
             if not token or not target or data.get("confirmed") is not True or not agent._find_printer(target):
@@ -398,7 +434,12 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
         self._preview = None
         self._lock = threading.RLock()
         self._closed = threading.Event()
+        self._host_events = {}
         self._camera_sessions = None
+        self._camera_binding = None
+        self._camera_offer_ticket = None
+        self._native_camera = None
+        self._native_camera_binding = None
         self._discovery_generation = 0
         self._discovery_pending = set()
         self._pending = set()
@@ -424,13 +465,16 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
         return "AnySharik printer agent"
 
     def get_agent_info(self):
-        return orca.printer_agent.AgentInfo(AGENT_ID, "AnySharik", "0.3.70", "Anycubic Cloud")
+        return orca.printer_agent.AgentInfo(AGENT_ID, "AnySharik", "0.3.71", "Anycubic Cloud")
 
     def _post(self, page, payload):
         if not self._closed.is_set() and page is not None:
             page.post_message(payload)
 
     def _stop_camera_sessions(self):
+        self._stop_native_camera()
+        self._camera_binding = None
+        self._camera_offer_ticket = None
         session, self._camera_sessions = self._camera_sessions, None
         if session is not None:
             try:
@@ -481,14 +525,122 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
 
     def _emit_message(self, dev_id, payload):
         if self._closed.is_set():
-            return
+            return False
         fn = self.callbacks.get("local_message") or self.callbacks.get("message")
         if not fn:
-            return
+            return False
         try:
             fn(str(dev_id), json.dumps(payload))
+            return True
         except Exception as exc:
             _log.warning("Orca message callback failed (%s)", type(exc).__name__)
+            return False
+
+    def _stop_native_camera(self):
+        with self._lock:
+            relay, self._native_camera = self._native_camera, None
+            self._native_camera_binding = None
+        if relay is not None:
+            relay.close()
+
+    def _current_native_camera(self):
+        binding = self._native_camera_binding
+        if (self._closed.is_set() or binding is None or self._camera_binding is not binding
+                or binding[1] != self.selected or binding[3] != load_state().get("token")):
+            return None
+        return self._native_camera
+
+    def get_camera_stream_mode(self):
+        mode = getattr(orca.printer_agent, "CameraStreamMode", None)
+        with self._lock:
+            if self._current_native_camera() is not None:
+                return getattr(mode, "HTTP_SNAPSHOT", None)
+        return getattr(mode, "None_", None)
+
+    def get_camera_url(self):
+        with self._lock:
+            relay = self._current_native_camera()
+            return relay.url if relay is not None else ""
+
+    def native_camera_toggle(self, page, target, data):
+        sid = data.get("session_id")
+        enabled = data.get("enabled") is True
+        message = None
+        with self._lock:
+            binding = self._camera_binding
+            if (self._closed.is_set() or binding is None or binding[0] is not page
+                    or binding[1:3] != (target, sid) or target != self.selected
+                    or binding[3] != load_state().get("token")):
+                return
+            self._stop_native_camera()
+            mode = getattr(orca.printer_agent, "CameraStreamMode", None)
+            if enabled and getattr(mode, "HTTP_SNAPSHOT", None) is None:
+                message = "Native snapshots unavailable in this OrcaSlicer version"
+            elif enabled:
+                try:
+                    self._native_camera = SnapshotRelay()
+                    self._native_camera_binding = binding
+                except (OSError, RuntimeError, PermissionError):
+                    message = "Cannot start local camera snapshots"
+            active = self._native_camera is not None
+        self._post(page, {"native_camera": active, "camera_session_id": sid,
+                          "device_id": target, "native_camera_message": message})
+
+    def native_camera_frame(self, page, data):
+        with self._lock:
+            binding = self._native_camera_binding
+            relay = self._current_native_camera()
+            if (relay is None or binding[0] is not page
+                    or binding[1:3] != (data.get("device_id"), data.get("session_id"))):
+                return
+            relay.publish(data.get("frame"))
+
+    def get_filament_sync_mode(self):
+        mode = getattr(orca.printer_agent, "FilamentSyncMode", None)
+        return getattr(mode, "Pull", None)
+
+    def fetch_filament_info(self, dev_id, sync_mode):
+        # The host calls this before reading its native material slots.
+        # Always read a fresh account-scoped status rather than cached MQTT fragments.
+        try:
+            pid = int(dev_id)
+        except (TypeError, ValueError, OverflowError):
+            return False
+        token = load_state().get("token", "")
+        printer = self._find_printer(pid)
+        if self._closed.is_set() or not token or not printer:
+            return False
+        try:
+            raw = CloudApi(token).status(pid)
+            if (not isinstance(raw, dict) or str(raw.get("id")) != str(pid)
+                    or str(raw.get("device_status")) != "1"):
+                return False
+            norm = _normalize_status(raw)
+            known = ("slots" in norm or "external_spool" in norm
+                     or raw.get("multi_color_box") == [])
+            if not known:
+                return False
+            payload = _build_orca_push_status(printer, raw)
+            if self._closed.is_set() or token != load_state().get("token"):
+                return False
+            return self._emit_message(pid, payload)
+        except (CloudError, TypeError, ValueError, OverflowError):
+            return False
+
+    def on_lifecycle_event(self, event, ctx):
+        # Do not keep host-owned context objects or project paths; no IO or UI
+        # on lifecycle threads, including slicing.
+        name = str(getattr(event, "name", event)).rsplit(".", 1)[-1]
+        groups = {"NewProject":"project", "ProjectOpened":"project", "ProjectClosed":"project",
+                  "PresetSelected":"preset", "PresetSaved":"preset",
+                  "SliceStarted":"slicing", "SlicingJobComplete":"slicing",
+                  "GCodeExportFinished":"export", "DeviceSelected":"device",
+                  "PrintJobStarted":"print", "PrintJobFinished":"print",
+                  "SendJobStarted":"send", "SendJobFinished":"send"}
+        if name in groups and not self._closed.is_set():
+            with self._lock:
+                if not self._closed.is_set():
+                    self._host_events[groups[name]] = (name, str(getattr(ctx, "code", ""))[:40])
 
     def _find_printer(self, printer_id):
         for p in self.printers:
@@ -588,6 +740,9 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
 
     def disconnect_printer(self):
         with self._lock:
+            self._stop_native_camera()
+            self._camera_binding = None
+            self._camera_offer_ticket = None
             old, self.mqtt = self.mqtt, None
             self._last_mqtt = self._last_http = None
             self._poll_failures = 0
@@ -1251,6 +1406,7 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
                     raw_status["parameter"] = {**(parameters if isinstance(parameters, dict) else {}), **newer}
                     status = self._page_status(pid, raw_status, fetch=False)
                 self._status_cache[pid] = (self._last_http, raw_status)
+                self._emit_message(pid, _build_orca_push_status(self._find_printer(pid) or {"id": pid}, raw_status))
                 self._post(page, {"status": status, "device_id": pid,
                                    **self._transport(raw_status)})
         except CloudError as exc:
@@ -1368,8 +1524,9 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
         if self._closed.is_set():
             return -1
         original_cancel = cancel_fn
-        cancel_fn = lambda: self._closed.is_set() or bool(original_cancel and original_cancel())
         state = load_state()
+        cancel_fn = lambda: (self._closed.is_set() or state.get("token") != load_state().get("token")
+                             or bool(original_cancel and original_cancel()))
         if not state.get("token"):
             return -7002
         try:
@@ -1399,6 +1556,9 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
             mapping = _parse_ams_mapping(getattr(params, "ams_mapping", None))
             if any(index >= 0 for index in mapping) and getattr(params, "task_use_ams", None) is not False:
                 raw_status = CloudApi(state["token"]).status(printer_id)
+                if (not isinstance(raw_status, dict) or str(raw_status.get("id")) != str(printer_id)
+                        or str(raw_status.get("device_status")) != "1"):
+                    raise CloudError("Cannot verify ACE materials for the selected printer")
             task_settings, ams_info = _build_anycubic_print_options(params, raw_status)
             if state["token"] != load_state().get("token"):
                 raise CloudError("Cloud account changed. Please retry.")
@@ -1487,6 +1647,280 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
         return self._handle_orca_command(dev_id, json_str)
 
 
+def _native_model_key(value):
+    return "".join(c for c in str(value or "").lower() if c.isalnum()).removeprefix("anycubic")
+
+
+def _native_nozzle(value):
+    try:
+        diameter = float(value)
+        return diameter if math.isfinite(diameter) and 0 < diameter <= 2 else None
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def _matching_native_profiles(collection, status):
+    model = _native_model_key(status.get("model"))
+    diameter = _native_nozzle(status.get("nozzle_diameter"))
+    if not model or diameter is None:
+        return []
+    matches = []
+    count = collection.size()
+    if count > 10000:
+        return []  # Never claim a unique match from a partial catalogue.
+    for index in range(1, count):
+        preset = collection.preset(index)
+        if not preset.is_visible or preset.is_external or preset.is_project_embedded:
+            continue
+        if _native_model_key(preset.config_value("printer_model")) != model:
+            continue
+        value = _native_nozzle(preset.config_value("nozzle_diameter"))
+        if value is not None and abs(value - diameter) < 0.001:
+            matches.append(str(preset.name))
+    return list(dict.fromkeys(matches))
+
+
+def _native_profile_report(status, config):
+    """Read-only comparison. Unknown hardware fields never count as matches."""
+    model = str(status.get("model") or "")
+    preset = str(config.get("printer_model") or "")
+    lines = ["Printer / Принтер: " + (model or "?"),
+             "Profile / Профиль: " + (preset or "?")]
+    if model and preset:
+        lines.append("Model matches / Модель совпадает" if _native_model_key(model) == _native_model_key(preset)
+                     else "Check printer model / Проверьте модель принтера")
+    # Only use a diameter actually reported by the printer.
+    raw_nozzle = _native_nozzle(status.get("nozzle_diameter"))
+    profile_nozzle = str(config.get("nozzle_diameter") or "")
+    lines.append("Nozzle / Сопло: " + (str(raw_nozzle) if raw_nozzle else "?") + " / " + (profile_nozzle or "?"))
+    if raw_nozzle and profile_nozzle:
+        try:
+            diameters = [float(v) for v in profile_nozzle.split(",")]
+            if any(abs(v - raw_nozzle) > 0.001 for v in diameters):
+                lines.append("Check nozzle diameter / Проверьте диаметр сопла")
+        except ValueError:
+            pass
+    sources = CloudAgent._cloud_material_sources(status)
+    loaded = {s["material"].strip().upper() for s in sources if s["material"].strip()}
+    requested = {v.strip().strip('"').upper() for v in str(config.get("filament_type") or "").split(";") if v.strip()}
+    lines.append("Project / Проект: " + (", ".join(sorted(requested)) or "?"))
+    lines.append("Loaded / Загружено: " + (", ".join(sorted(loaded)) or "?"))
+    for source in sources:
+        name = "External / Внешняя" if source["slot"] == -1 else "ACE " + str(source["slot"] + 1)
+        lines.append(name + ": " + (source["material"] or "?") + " " + str(source["color"] or "?"))
+    if config.get("filament_colour"):
+        lines.append("Project colors / Цвета проекта: " + str(config["filament_colour"])[:256])
+    missing = requested - loaded
+    if missing and loaded:
+        lines.append("Not found / Не найдено: " + ", ".join(sorted(missing)))
+    lines.append("Review only; no settings changed. / Настройки не изменены.")
+    return "\n".join(lines)
+
+
+# Optional capabilities are feature-detected; old Orca versions keep Agent + Pages.
+_ScriptBase = getattr(getattr(orca, "script", None), "ScriptPluginCapabilityBase", None)
+_PipelineBase = getattr(getattr(orca, "slicing", None), "SlicingPipelineCapabilityBase", None)
+
+if _ScriptBase is not None and hasattr(orca, "ExecutionResult"):
+    class NativeMaterialSync(_ScriptBase):
+        def get_name(self):
+            return "AnySharik: Sync ACE"
+        def execute(self):
+            agent = _agent
+            if agent and agent.fetch_filament_info(str(agent.selected), agent.get_filament_sync_mode()):
+                return orca.ExecutionResult.success("Materials refreshed / Материалы обновлены")
+            return orca.ExecutionResult.skipped("Select an online Anycubic printer / Выберите доступный принтер")
+
+    class NativeProfileCheck(_ScriptBase):
+        def get_name(self):
+            return "AnySharik: Check print profile"
+        def execute(self):
+            agent = _agent
+            host = getattr(orca, "host", None)
+            if not agent or not callable(getattr(host, "preset_bundle", None)):
+                return orca.ExecutionResult.skipped("Profile API or printer unavailable / Профили или принтер недоступны")
+            try:
+                token = load_state().get("token", "")
+                pid = agent.selected
+                if not token or not agent._find_printer(pid):
+                    return orca.ExecutionResult.skipped("Select a printer / Выберите принтер")
+                # Copy values immediately; do not retain live preset references.
+                config = {k: host.preset_bundle().full_config_value(k)
+                          for k in ("printer_model", "nozzle_diameter", "filament_type", "filament_colour")}
+                status = CloudApi(token).status(pid)
+                if (str(status.get("id")) != str(pid) or str(status.get("device_status")) != "1"
+                        or token != load_state().get("token") or agent.selected != pid or agent._closed.is_set()):
+                    return orca.ExecutionResult.skipped("Printer changed or offline / Принтер изменился или недоступен")
+                return orca.ExecutionResult.success(_native_profile_report(status, config))
+            except (CloudError, RuntimeError, TypeError, ValueError):
+                return orca.ExecutionResult.skipped("Cannot verify profile / Не удалось проверить профиль")
+
+    class NativeSelectProfile(_ScriptBase):
+        def get_name(self):
+            return "AnySharik: Select matching printer profile"
+        def execute(self):
+            agent = _agent
+            host = getattr(orca, "host", None)
+            ui = getattr(host, "ui", None)
+            editor = getattr(getattr(host, "preset", None), "printer", None)
+            if (not agent or not callable(getattr(host, "preset_bundle", None))
+                    or not callable(getattr(ui, "message", None))
+                    or not callable(getattr(editor, "begin_update", None))):
+                return orca.ExecutionResult.skipped("Profile selection API unavailable / API выбора профиля недоступен")
+            token = load_state().get("token", "")
+            pid = agent.selected
+            def current():
+                return (agent is _agent and not agent._closed.is_set()
+                        and agent.selected == pid and token == load_state().get("token"))
+            if not token or not agent._find_printer(pid) or not current():
+                return orca.ExecutionResult.skipped("Select a printer / Выберите принтер")
+            try:
+                api = CloudApi(token)
+                def live():
+                    status = api.status(pid)
+                    if (str(status.get("id")) != str(pid) or str(status.get("device_status")) != "1"
+                            or not current()):
+                        raise CloudError("Printer changed or offline")
+                    return status
+                status = live()
+                if not _native_nozzle(status.get("nozzle_diameter")):
+                    return orca.ExecutionResult.skipped("Physical nozzle unknown; select profile manually / Диаметр сопла неизвестен; выберите профиль вручную")
+                bundle = host.preset_bundle()
+                original = str(bundle.current_printer_preset().name)
+                matches = _matching_native_profiles(bundle.printers, status)
+                if original in matches:
+                    return orca.ExecutionResult.success("Current profile matches / Текущий профиль соответствует")
+                if len(matches) != 1:
+                    return orca.ExecutionResult.skipped("No unique matching profile / Нет однозначного профиля"
+                        + ("\n" + "\n".join(matches[:10]) if matches else ""))
+                target = matches[0]
+                if ui.message("Select this installed profile? / Выбрать установленный профиль?\n" + target,
+                              "AnySharik", "yes_no", "question") != "yes":
+                    return orca.ExecutionResult.skipped("Cancelled / Отменено")
+                status = live()
+                bundle = host.preset_bundle()
+                if (str(bundle.current_printer_preset().name) != original
+                        or _matching_native_profiles(bundle.printers, status) != [target] or not current()):
+                    return orca.ExecutionResult.skipped("Printer or preset changed / Принтер или профиль изменился")
+                # Host performs the normal preset selection and unsaved-edits flow.
+                # No settings are staged or overwritten.
+                editor.begin_update(preset_name=target).commit()
+                if str(host.preset_bundle().current_printer_preset().name) != target:
+                    return orca.ExecutionResult.skipped("Profile selection not confirmed / Выбор профиля не подтверждён")
+                return orca.ExecutionResult.success("Selected / Выбран: " + target)
+            except (CloudError, RuntimeError, TypeError, ValueError):
+                return orca.ExecutionResult.skipped("Check current profile / Проверьте текущий профиль")
+
+    class NativePrinterOverview(_ScriptBase):
+        def get_name(self):
+            return "AnySharik: Available printers"
+        def execute(self):
+            token = load_state().get("token", "")
+            if not token:
+                return orca.ExecutionResult.skipped("Sign in to Anycubic Cloud / Войдите в Anycubic Cloud")
+            try:
+                api = CloudApi(token)
+                lines = []
+                printers = api.printers()
+                for printer in printers[:10]:
+                    if token != load_state().get("token"):
+                        return orca.ExecutionResult.skipped("Account changed / Аккаунт изменился")
+                    pid = printer.get("id")
+                    try:
+                        status = api.status(pid)
+                        if (str(status.get("id")) == str(pid) and str(status.get("device_status")) == "1"
+                                and str(status.get("is_printing")) in ("0", "1") and not status.get("project")):
+                            state = "Ready / Готов"
+                        else:
+                            state = "Busy or offline / Занят или недоступен"
+                    except CloudError:
+                        state = "Unknown / Неизвестно"
+                    lines.append(str(printer.get("name") or pid)[:128] + ": " + state)
+                if len(printers) > 10:
+                    lines.append("First 10 printers / Первые 10 принтеров")
+                if token != load_state().get("token"):
+                    return orca.ExecutionResult.skipped("Account changed / Аккаунт изменился")
+                return orca.ExecutionResult.success("\n".join(lines) or "No printers / Нет принтеров")
+            except CloudError:
+                return orca.ExecutionResult.skipped("Cloud unavailable / Облако недоступно")
+
+    class NativeHistory(_ScriptBase):
+        def get_name(self):
+            return "AnySharik: Recent prints"
+        def execute(self):
+            token = load_state().get("token", "")
+            if not token:
+                return orca.ExecutionResult.skipped("Sign in to Anycubic Cloud / Войдите в Anycubic Cloud")
+            try:
+                entries = CloudApi(token).print_history(1)["entries"]
+                if token != load_state().get("token"):
+                    return orca.ExecutionResult.skipped("Account changed / Аккаунт изменился")
+                lines = [str(e.get("name") or "?")[:128] + " · " + str(e.get("state") or "?")
+                         for e in entries[:10]]
+                return orca.ExecutionResult.success("\n".join(lines) or "No jobs / Нет заданий")
+            except CloudError:
+                return orca.ExecutionResult.skipped("History unavailable / История недоступна")
+
+    class NativeExportInfo(_ScriptBase):
+        def get_name(self):
+            return "AnySharik: Last export passport"
+        def execute(self):
+            try:
+                path = DATA_DIR / "last_export.json"
+                with path.open("rb") as stream:
+                    raw = stream.read(65537)
+                if len(raw) > 65536:
+                    raise ValueError("Passport too large")
+                passport = json.loads(raw)
+                if not isinstance(passport, dict):
+                    raise ValueError("Invalid passport")
+                lines = [str(passport.get("name") or "?")[:256],
+                         "SHA-256: " + str(passport.get("sha256") or "?")[:64],
+                         "Bytes / Байты: " + str(passport.get("size") or "?")]
+                for section in ("config", "estimates"):
+                    values = passport.get(section)
+                    if isinstance(values, dict):
+                        lines.extend(str(k)[:64] + ": " + str(v)[:512]
+                                     for k, v in list(values.items())[:12])
+                return orca.ExecutionResult.success("\n".join(lines))
+            except (OSError, ValueError, TypeError):
+                return orca.ExecutionResult.skipped("No export passport / Нет паспорта экспорта")
+
+    class NativeDiagnostics(_ScriptBase):
+        def get_name(self):
+            return "AnySharik: Diagnostics"
+        def execute(self):
+            agent = _agent
+            if not agent or agent._closed.is_set():
+                return orca.ExecutionResult.skipped("Agent unavailable / Агент недоступен")
+            with agent._lock:
+                events = dict(agent._host_events)
+                mqtt = agent.mqtt.state if agent.mqtt else "off"
+                pid = agent.selected
+            lines = ["AnySharik 0.3.71", "Cloud session / Сессия: " + ("yes" if load_state().get("token") else "no"),
+                     "MQTT: " + str(mqtt), "Printer / Принтер: " + str(pid or "-")]
+            lines.extend(key + ": " + value[0] + " (" + value[1] + ")" for key, value in sorted(events.items()))
+            return orca.ExecutionResult.success("\n".join(lines))
+
+if _PipelineBase is not None and hasattr(orca, "ExecutionResult"):
+    class NativeExportPassport(_PipelineBase):
+        def get_name(self):
+            return "AnySharik: Export passport"
+        def execute(self, ctx):
+            step = getattr(getattr(orca.slicing, "Step", None), "psGCodePostProcess", None)
+            if step is None or ctx.step != step or not ctx.gcode_path:
+                return orca.ExecutionResult.success()
+            try:
+                passport = build_export_passport(ctx.gcode_path, ctx.output_name,
+                                                 ctx.config_value, ctx.cancelled)
+                passport["orca_version"] = str(ctx.orca_version)[:64]
+                save_export_passport(passport)
+                return orca.ExecutionResult.success()
+            except (OSError, CloudError, RuntimeError, TypeError, ValueError):
+                # Optional metadata may never fail a slice/export.
+                return orca.ExecutionResult.skipped("Export passport unavailable")
+
+
 @orca.plugin
 class AnySharikPlugin(orca.base):
     def register_capabilities(self):
@@ -1496,11 +1930,19 @@ class AnySharikPlugin(orca.base):
         process_commands = [format_cmd(_login_browser_command(path, profile)) for path in paths]
         process_commands.extend(format_cmd([path, "https://cloud-universe.anycubic.com/"]) for path in paths)
         orca.request_permissions(
-            network_http=["https://cloud-universe.anycubic.com", "https://*.amazonaws.com"],
-            network_socket=["mqtt-universe.anycubic.com", "('127.0.0.1', 19223)"],
+            network_http=["https://cloud-universe.anycubic.com", "https://*.amazonaws.com",
+                          "https://webrtc2-ap-web-1.agora.io", "https://webrtc2-ap-web-3.agora.io",
+                          "https://webrtc2-2.ap.sd-rtn.com", "https://webrtc2-4.ap.sd-rtn.com"],
+            network_socket=["mqtt-universe.anycubic.com", "('127.0.0.1', 19223)", "*.edge.agora.io", "('127.0.0.1', 0)"],
             process=process_commands,
             fs_readwrite=list(dict.fromkeys([str(ROOT / "*"), str(DATA_DIR / "*")])),
             threading=True,
         )
         orca.register_capability(CloudAgent)
         orca.register_capability(CloudPage)
+        if _ScriptBase is not None and hasattr(orca, "ExecutionResult"):
+            for capability in (NativeMaterialSync, NativeProfileCheck, NativeSelectProfile, NativePrinterOverview,
+                               NativeHistory, NativeDiagnostics, NativeExportInfo):
+                orca.register_capability(capability)
+        if _PipelineBase is not None and hasattr(orca, "ExecutionResult"):
+            orca.register_capability(NativeExportPassport)

@@ -1486,6 +1486,8 @@ button.danger.armed:hover:not(:disabled) {
 }
 #camera-video {position:absolute;inset:0;display:block;width:100%;height:100%;object-fit:contain;background:#050607}
 #camera-video[hidden] {display:none}
+.native-camera-row {display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding-top:8px;font-size:12px;color:var(--muted)}
+.native-camera-row button {font-size:12px;}
 .camera-hint {
   position:absolute; top:calc(50% + clamp(16px,1vw,26px)); left:50%;
   transform:translateX(-50%); color:#b9c9d7; white-space:nowrap;
@@ -2244,6 +2246,7 @@ body .history-filters input:focus,body .history-filters select:focus { outline:2
           <button id="camera-button" class="cam-overlay" onclick="toggleCamera()" title="Start camera">Start camera</button>
           <button class="camera-fullscreen" onclick="toggleCameraFullscreen()" title="Fullscreen" aria-label="Fullscreen">⛶</button>
         </div>
+        <div class="native-camera-row"><button id="native-camera-button" type="button" disabled onclick="toggleNativeCamera()">Share snapshots with Orca</button><span id="native-camera-state" role="status"></span></div>
       </section>
 
       <section class="card" id="card-materials">
@@ -2539,6 +2542,10 @@ body .history-filters input:focus,body .history-filters select:focus { outline:2
 <script>
 const q = id => document.getElementById(id);
 const ru = {
+  "Share snapshots with Orca":"Снимки в OrcaSlicer","Stop sharing snapshots":"Остановить передачу снимков",
+  "Local snapshots enabled":"Локальные снимки включены",
+  "Native snapshots unavailable in this OrcaSlicer version":"Штатные снимки недоступны в этой версии OrcaSlicer",
+  "Cannot start local camera snapshots":"Не удалось запустить локальные снимки камеры",
   "Cloud print options":"Параметры печати",
   "Bed leveling before print":"Калибровка стола",
   "Flow calibration before print":"Калибровка потока",
@@ -4197,6 +4204,12 @@ orca.onMessage(d => {
     return;
   }
   if (window.__anysharikAuthGate) window.__anysharikAuthGate(d);
+  if (d.native_camera !== undefined && d.camera_session_id === cameraSid && cameraPc) {
+    nativeCameraActive = d.native_camera === true;
+    q("native-camera-button").disabled = false;
+    q("native-camera-button").textContent = t(nativeCameraActive ? "Stop sharing snapshots" : "Share snapshots with Orca");
+    q("native-camera-state").textContent = t(d.native_camera_message || (nativeCameraActive ? "Local snapshots enabled" : ""));
+  }
   if (d.camera_credentials) startCamera(d.camera_credentials, d.device_id);
   if (d.camera_answer) finishCamera(d.camera_answer);
   if (d.auth === false || (d.email !== undefined && app.email !== (d.email || ""))) closeHistoryModal();
@@ -4245,10 +4258,40 @@ orca.onMessage(d => {
 });
 
 let cameraPc=null,cameraCredentials=null,cameraSid=null;
+let nativeCameraActive = false;
+function toggleNativeCamera() {
+  if (!cameraPc || !cameraSid || !app.auth || q("camera-video").hidden) return;
+  const enabled = !nativeCameraActive;
+  if (!enabled) nativeCameraActive = false;
+  q("native-camera-button").disabled = true;
+  orca.postMessage({action:"camera_native_toggle",device_id:app.selected,session_id:cameraSid,enabled});
+}
+function resetNativeCamera() {
+  nativeCameraActive = false;
+  q("native-camera-button").disabled = true;
+  q("native-camera-button").textContent = t("Share snapshots with Orca");
+  q("native-camera-state").textContent = "";
+}
+const nativeCameraCanvas = document.createElement("canvas");
+setInterval(()=>{
+  if (!nativeCameraActive || !cameraPc || !cameraSid || !app.auth) return;
+  const video=q("camera-video");
+  if (video.hidden || video.readyState < 2 || !video.videoWidth || !video.videoHeight) return;
+  try {
+    const scale=Math.min(1,320/video.videoWidth,240/video.videoHeight);
+    nativeCameraCanvas.width=Math.max(1,Math.round(video.videoWidth*scale));
+    nativeCameraCanvas.height=Math.max(1,Math.round(video.videoHeight*scale));
+    nativeCameraCanvas.getContext("2d").drawImage(video,0,0,nativeCameraCanvas.width,nativeCameraCanvas.height);
+    const frame=nativeCameraCanvas.toDataURL("image/jpeg",.65).split(",")[1];
+    if (frame && frame.length <= 131072)
+      orca.postMessage({action:"camera_native_frame",device_id:app.selected,session_id:cameraSid,frame});
+  } catch (_) { /* A hidden or unavailable WebRTC frame is not shared. */ }
+},1000);
 q("camera-video").addEventListener("playing", () => {
   if (q("camera-video").hidden) return;
   q("camera-state").classList.add("live");
   q("camera-state").textContent = t("Live");
+  q("native-camera-button").disabled = false;
 });
 function toggleCamera(){
   if(cameraPc){stopCamera();return}
@@ -4275,7 +4318,7 @@ async function finishCamera(answer){
   catch(e){stopCamera();q("camera-state").textContent=String(e)}
   finally{cameraCredentials=null}
 }
-function stopCamera(){q("camera-state").classList.remove("live");q("camera-video").parentElement.classList.remove("connecting");if(cameraPc&&cameraSid)orca.postMessage({action:"camera_close",device_id:app.selected,session_id:cameraSid});if(cameraPc){cameraPc.close();cameraPc=null}cameraCredentials=null;q("camera-video").srcObject=null;q("camera-video").hidden=true;q("camera-button").classList.remove("stop");q("camera-button").textContent=q("camera-button").title=t("Start camera");q("camera-state").textContent=t("Camera stopped")}
+function stopCamera(){resetNativeCamera();q("camera-state").classList.remove("live");q("camera-video").parentElement.classList.remove("connecting");if(cameraPc&&cameraSid)orca.postMessage({action:"camera_close",device_id:app.selected,session_id:cameraSid});if(cameraPc){cameraPc.close();cameraPc=null}cameraCredentials=null;q("camera-video").srcObject=null;q("camera-video").hidden=true;q("camera-button").classList.remove("stop");q("camera-button").textContent=q("camera-button").title=t("Start camera");q("camera-state").textContent=t("Camera stopped")}
 function toggleCameraFullscreen(){const stage=q("camera-video").parentElement;if(document.fullscreenElement)document.exitFullscreen();else stage.requestFullscreen?.()}
 window.addEventListener("beforeunload",stopCamera);
 

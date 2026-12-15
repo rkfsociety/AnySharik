@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 from datetime import datetime
 
@@ -34,6 +35,8 @@ def _to_number(value):
     try:
         num = float(value)
     except (TypeError, ValueError):
+        return None
+    if not math.isfinite(num):
         return None
     return int(num) if num.is_integer() else round(num, 1)
 
@@ -325,7 +328,7 @@ def _build_orca_push_status(printer, raw_status=None, seq_id="0") -> dict:
         "sequence_id": str(seq_id or "0"),
         "gcode_state": gcode_state,
         "mc_percent": int(norm.get("progress") or 0),
-        "mc_remaining_time": 0,
+        "mc_remaining_time": int(norm.get("remain_min") or 0),
         "nozzle_temper": float(norm["nozzle"]) if norm.get("nozzle") is not None else 0.0,
         "nozzle_target_temper": float(norm["nozzle_target"]) if norm.get("nozzle_target") is not None else 0.0,
         "bed_temper": float(norm["bed"]) if norm.get("bed") is not None else 0.0,
@@ -340,6 +343,13 @@ def _build_orca_push_status(printer, raw_status=None, seq_id="0") -> dict:
         "vt_tray": vt_tray,
     }
 
+    if norm.get("curr_layer") is not None:
+        print_obj["layer_num"] = norm["curr_layer"]
+    if norm.get("total_layers") is not None:
+        print_obj["total_layer_num"] = norm["total_layers"]
+    if norm.get("file") and norm["file"] != "No active print":
+        print_obj["subtask_name"] = norm["file"]
+        print_obj["gcode_file"] = norm["file"]
     slots = norm.get("slots")
     if isinstance(slots, list) and slots:
         trays = []
@@ -357,6 +367,10 @@ def _build_orca_push_status(printer, raw_status=None, seq_id="0") -> dict:
                 "tray_type": "" if s_empty else s_type,
                 "tray_color": _color_to_orca_rgba((slot or {}).get("color", ""), empty=s_empty),
                 "tray_info_idx": "",
+                # An unknown Orca preset must not replace the project's filament.
+                "tray_slot_placeholder": "1",
+                "cols": [_color_to_orca_rgba((slot or {}).get("color", ""), empty=s_empty)],
+                "ctype": 1,
                 "nozzle_temp_min": "190",
                 "nozzle_temp_max": "260",
                 "remain": 0 if s_empty else 100,
@@ -366,6 +380,8 @@ def _build_orca_push_status(printer, raw_status=None, seq_id="0") -> dict:
             "ams": [
                 {
                     "id": "0",
+                    "info": "0002",
+                    "display_name": "ACE Pro",
                     "humidity": "3",
                     "temp": str(drying.get("cur") if drying.get("cur") is not None else 25),
                     "tray": trays,
@@ -377,6 +393,14 @@ def _build_orca_push_status(printer, raw_status=None, seq_id="0") -> dict:
             "tray_tar": "255",
             "version": 1,
         }
+
+    elif isinstance(raw_status, dict) and any(
+            source.get("multi_color_box") == []
+            for source in (raw_status, _pick_dict(raw_status, "data", "status"))
+            if isinstance(source, dict)):
+        # Explicitly absent ACE: clear stale native trays after disconnect.
+        print_obj["ams"] = {"ams": [], "ams_exist_bits": "0", "tray_exist_bits": "0",
+                            "tray_now": "255", "tray_tar": "255", "version": 1}
 
     return {"print": print_obj}
 
@@ -426,6 +450,17 @@ def _build_anycubic_print_options(params, raw_status=None):
     mapping = _parse_ams_mapping(getattr(params, "ams_mapping", ""))
     ams_info = None
     if mapping and use_ams is not False:
+        metadata = getattr(params, "ams_mapping_info", None)
+        if isinstance(metadata, str) and metadata.strip():
+            try:
+                metadata = json.loads(metadata)
+            except ValueError as exc:
+                raise CloudError("Invalid Orca material mapping metadata") from exc
+        if metadata not in (None, "", []):
+            if not isinstance(metadata, (list, tuple)) or len(metadata) != len(mapping):
+                raise CloudError("Invalid Orca material mapping metadata")
+        else:
+            metadata = None
         norm = _normalize_status(raw_status) if isinstance(raw_status, dict) else {}
         slots = norm.get("slots") if isinstance(norm.get("slots"), list) else []
         box_mapping = []
@@ -436,6 +471,13 @@ def _build_anycubic_print_options(params, raw_status=None):
             s_type = str(slot.get("type") or "").strip()
             if not s_type or s_type.lower() == "empty":
                 raise CloudError(f"ACE slot {ams_idx + 1} is empty or unavailable")
+            if metadata is not None:
+                item = metadata[paint_idx]
+                if not isinstance(item, dict) or type(item.get("ams")) is not int or item["ams"] != ams_idx:
+                    raise CloudError("Orca material mapping changed. Confirm it again.")
+                required = str(item.get("filamentType") or "").strip().upper()
+                if required and required != s_type.upper():
+                    raise CloudError(f"ACE slot {ams_idx + 1} material does not match the project")
             if not slot.get("color"):
                 raise CloudError(f"Unknown color for ACE slot {ams_idx + 1}")
             color = _hex_to_rgb(slot.get("color", ""))

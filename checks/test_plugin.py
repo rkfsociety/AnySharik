@@ -273,6 +273,138 @@ class PluginTests(unittest.TestCase):
         callback({"source": 1})
         self.assertNotIn(2, self.agent._status_cache)
 
+    def test_snapshot_relay_is_local_token_scoped_and_expires(self):
+        from urllib.request import urlopen
+        from urllib.error import HTTPError
+        relay=p.SnapshotRelay()
+        try:
+            self.assertTrue(relay.url.startswith("http://127.0.0.1:"))
+            jpeg=bytes.fromhex("ffd8aabbffd9")
+            self.assertFalse(relay.publish("invalid"))
+            self.assertTrue(relay.publish(base64.b64encode(jpeg).decode()))
+            with urlopen(relay.url,timeout=2) as response:
+                self.assertEqual(response.read(),jpeg)
+                self.assertEqual(response.headers["Cache-Control"],"no-store")
+            with self.assertRaises(HTTPError) as err:
+                urlopen(relay.url.split("?")[0]+"?token=bad",timeout=2)
+            self.assertEqual(err.exception.code,404)
+            relay._stamp -= relay.TTL + 1
+            with self.assertRaises(HTTPError) as err:
+                urlopen(relay.url,timeout=2)
+            self.assertEqual(err.exception.code,503)
+        finally:
+            relay.close()
+        self.assertIsNone(relay.current_frame())
+        self.assertFalse(relay._thread.is_alive())
+
+    def test_native_camera_binding_rejects_stale_session_and_account(self):
+        agent=self.agent
+        agent._camera_binding=(self.page,1,"sid","test")
+        relay=Mock(url="http://127.0.0.1:1234/snapshot?token=test")
+        with patch.object(p.orca.printer_agent,"CameraStreamMode",Params(HTTP_SNAPSHOT=4,None_=0),create=True), \
+                patch.object(p,"SnapshotRelay",return_value=relay):
+            agent.native_camera_toggle(self.page,1,{"session_id":"sid","enabled":True})
+            self.assertEqual(agent.get_camera_stream_mode(),4)
+            self.assertEqual(agent.get_camera_url(),relay.url)
+            agent.native_camera_frame(self.page,{"device_id":1,"session_id":"old","frame":"abc"})
+            relay.publish.assert_not_called()
+            agent.native_camera_frame(self.page,{"device_id":1,"session_id":"sid","frame":"abc"})
+            relay.publish.assert_called_once_with("abc")
+            self.state["token"]="changed"
+            self.assertEqual(agent.get_camera_url(),"")
+            agent.disconnect_printer()
+            relay.close.assert_called_once()
+            self.assertEqual(agent.get_camera_stream_mode(),0)
+
+    def test_native_filament_pull_fresh_and_account_scoped(self):
+        agent = self.agent
+        agent.printers = [{"id":1,"model":"Anycubic Kobra S1"}]
+        callback = Mock()
+        agent.callbacks["local_message"] = callback
+        self.api.status.return_value = {"id":1,"device_status":1,"multi_color_box":[
+            {"slots":[{"type":"PETG","color":[10,20,30]}]}]}
+        with patch.object(p.orca.printer_agent,"FilamentSyncMode",Params(Pull=7),create=True):
+            self.assertEqual(agent.get_filament_sync_mode(),7)
+            self.assertTrue(agent.fetch_filament_info("1",7))
+        self.api.status.assert_called_once_with(1)
+        msg = json.loads(callback.call_args.args[1])["print"]
+        self.assertEqual(msg["ams"]["ams"][0]["tray"][0]["tray_type"],"PETG")
+        callback.reset_mock()
+        def changed(pid):
+            self.state["token"]="other"
+            return {"id":1,"device_status":1,"multi_color_box":[]}
+        self.api.status.side_effect=changed
+        self.assertFalse(agent.fetch_filament_info("1",7))
+        callback.assert_not_called()
+
+    def test_native_filament_pull_clears_explicitly_absent_ace(self):
+        agent=self.agent
+        agent.printers=[{"id":1}]
+        agent.callbacks["local_message"]=Mock()
+        self.api.status.return_value={"id":1,"device_status":1,"multi_color_box":[]}
+        self.assertTrue(agent.fetch_filament_info("1",None))
+        msg=json.loads(agent.callbacks["local_message"].call_args.args[1])["print"]
+        self.assertEqual(msg["ams"]["ams_exist_bits"],"0")
+        self.api.status.return_value={"id":1,"device_status":2}
+        self.assertFalse(agent.fetch_filament_info("1",None))
+
+    def test_native_multicolor_mapping_checks_project_material(self):
+        status={"multi_color_box":[{"slots":[{"type":"PETG","color":[10,20,30]},
+                                             {"type":"PLA","color":[40,50,60]}]}]}
+        params=Params(task_use_ams=True,ams_mapping="[0,1,-1]",
+                      ams_mapping_info='[{"ams":0,"filamentType":"PETG"},{"ams":1,"filamentType":"PLA"},{"ams":-1}]')
+        _, info=p._build_anycubic_print_options(params,status)
+        self.assertEqual([(x["paint_index"],x["ams_index"]) for x in info["ams_box_mapping"]],[(0,0),(1,1)])
+        params.ams_mapping_info='[{"ams":0,"filamentType":"PLA"},{"ams":1,"filamentType":"PLA"},{"ams":-1}]'
+        with self.assertRaisesRegex(p.CloudError,"material does not match"):
+            p._build_anycubic_print_options(params,status)
+        params.ams_mapping_info='[{"ams":1,"filamentType":"PETG"},{"ams":1,"filamentType":"PLA"},{"ams":-1}]'
+        with self.assertRaisesRegex(p.CloudError,"mapping changed"):
+            p._build_anycubic_print_options(params,status)
+
+    def test_native_profile_candidates_require_known_diameter_and_exact_model(self):
+        def preset(name, model, nozzle, visible=True):
+            return Params(name=name,is_visible=visible,is_external=False,is_project_embedded=False,
+                          config_value=lambda key: {"printer_model":model,"nozzle_diameter":nozzle}.get(key))
+        items=[None,preset("S1 0.4","Anycubic Kobra S1","0.4"),
+               preset("S1 0.25","Anycubic Kobra S1","0.25"),
+               preset("Kobra 3","Kobra 3","0.4"),
+               preset("Hidden","Kobra S1","0.4",False)]
+        collection=Params(size=lambda:len(items),preset=lambda i:items[i])
+        self.assertEqual(p._matching_native_profiles(collection,{"model":"Kobra S1","nozzle_diameter":0.4}),["S1 0.4"])
+        self.assertEqual(p._matching_native_profiles(collection,{"model":"Kobra S1","nozzle_diameter":0.25}),["S1 0.25"])
+        self.assertEqual(p._matching_native_profiles(collection,{"model":"Kobra S1"}),[])
+        items.append(preset("Custom S1","Kobra S1","0.4"))
+        self.assertEqual(p._matching_native_profiles(collection,{"model":"Kobra S1","nozzle_diameter":0.4}),["S1 0.4","Custom S1"])
+
+    def test_native_profile_report_does_not_invent_nozzle(self):
+        text=p._native_profile_report({"model":"Anycubic Kobra S1",
+            "external_shelves":{"type":"PETG","color":[10,20,30]}},
+            {"printer_model":"Kobra S1","nozzle_diameter":"0.4","filament_type":"PLA"})
+        self.assertIn("Model matches",text)
+        self.assertIn("Nozzle / Сопло: ? / 0.4",text)
+        self.assertIn("Not found / Не найдено: PLA",text)
+
+    def test_lifecycle_snapshot_is_bounded_and_excludes_paths(self):
+        self.agent.on_lifecycle_event(Params(name="ProjectOpened"),Params(name="private.3mf",code="Ok"))
+        self.agent.on_lifecycle_event(Params(name="ObjectAdded"),Params(name="private"))
+        self.assertEqual(self.agent._host_events,{"project":("ProjectOpened","Ok")})
+
+    def test_export_passport_is_read_only_and_bounded(self):
+        path=self.path.with_name("cube.gcode")
+        original=b"G28\n; filament used [g] = 4.2\n"
+        path.write_bytes(original)
+        passport=p.build_export_passport(path,"folder/cube.gcode",lambda key: "PETG" if key=="filament_type" else None)
+        self.assertEqual(passport["sha256"],p.hashlib.sha256(original).hexdigest())
+        self.assertEqual(passport["name"],"cube.gcode")
+        win=p.build_export_passport(path,"C:"+chr(92)+"folder"+chr(92)+"cube.gcode",lambda _:None)
+        self.assertEqual(win["name"],"cube.gcode")
+        self.assertEqual(passport["estimates"]["filament used [g]"],"4.2")
+        self.assertEqual(passport["config"],{"filament_type":"PETG"})
+        self.assertEqual(path.read_bytes(),original)
+        with self.assertRaises(p.CloudError):
+            p.build_export_passport(path,"cube",lambda _:None,limit=1)
+
     def test_missing_material(self):
         with self.assertRaises(p.CloudError):
             p._build_anycubic_print_options(Params(ams_mapping=[0]), None)

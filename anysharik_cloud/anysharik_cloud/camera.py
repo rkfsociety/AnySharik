@@ -1,7 +1,12 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import secrets
 import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlsplit, parse_qs
 
 import aiohttp
 
@@ -110,3 +115,115 @@ class CameraSessions:
             future.cancel()
             self._loop.call_soon_threadsafe(self._loop.stop)
             self._thread.join(timeout=2)
+
+
+class SnapshotRelay:
+    """Opt-in, loopback-only JPEG snapshots from the existing WebRTC viewer."""
+    MAX_FRAME = 96 * 1024
+    TTL = 4.0
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._frame = None
+        self._stamp = 0.0
+        self._closed = False
+        self._secret = secrets.token_urlsafe(24)
+        relay = self
+
+        class Server(ThreadingHTTPServer):
+            daemon_threads = True
+            block_on_close = False
+            slots = threading.BoundedSemaphore(4)
+
+            def process_request(self, request, address):
+                if not self.slots.acquire(blocking=False):
+                    self.shutdown_request(request)
+                    return
+                try:
+                    super().process_request(request, address)
+                except BaseException:
+                    self.slots.release()
+                    raise
+
+            def process_request_thread(self, request, address):
+                try:
+                    super().process_request_thread(request, address)
+                finally:
+                    self.slots.release()
+
+            def get_request(self):
+                sock, address = super().get_request()
+                sock.settimeout(0.5)
+                return sock, address
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass  # Never log the private URL or frame data.
+
+            def do_GET(self):
+                try:
+                    parsed = urlsplit(self.path)
+                    params = parse_qs(parsed.query, max_num_fields=4)
+                    tokens = params.get("token", [])
+                    valid = (parsed.path == "/snapshot" and len(tokens) == 1
+                             and tokens[0].isascii() and secrets.compare_digest(tokens[0], relay._secret))
+                except (ValueError, TypeError):
+                    valid = False
+                frame = relay.current_frame() if valid else None
+                self.send_response(200 if frame else 503 if valid else 404)
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.send_header("Content-Length", str(len(frame) if frame else 0))
+                if frame:
+                    self.send_header("Content-Type", "image/jpeg")
+                self.end_headers()
+                if frame:
+                    try:
+                        self.wfile.write(frame)
+                    except OSError:
+                        pass
+
+        self._server = Server(("127.0.0.1", 0), Handler)
+        self.url = "http://127.0.0.1:" + str(self._server.server_port) + "/snapshot?token=" + self._secret
+        self._thread = threading.Thread(target=self._server.serve_forever,
+                                        kwargs={"poll_interval": 0.1},
+                                        name="anysharik-native-camera", daemon=True)
+        try:
+            self._thread.start()
+        except BaseException:
+            self._server.server_close()
+            raise
+
+    def publish(self, encoded):
+        if not isinstance(encoded, str) or len(encoded) > self.MAX_FRAME * 4 // 3:
+            return False
+        try:
+            frame = base64.b64decode(encoded, validate=True)
+        except (ValueError, TypeError):
+            return False
+        if not 4 <= len(frame) <= self.MAX_FRAME or not frame.startswith(bytes.fromhex("ffd8")) or not frame.endswith(bytes.fromhex("ffd9")):
+            return False
+        with self._lock:
+            if self._closed:
+                return False
+            self._frame = frame
+            self._stamp = time.monotonic()
+        return True
+
+    def current_frame(self):
+        with self._lock:
+            if self._closed or time.monotonic() - self._stamp > self.TTL:
+                return None
+            return self._frame
+
+    def close(self):
+        with self._lock:
+            if self._closed:
+                return
+            self._closed = True
+            self._frame = None
+        try:
+            self._server.shutdown()
+        finally:
+            self._server.server_close()
+            self._thread.join(timeout=1)

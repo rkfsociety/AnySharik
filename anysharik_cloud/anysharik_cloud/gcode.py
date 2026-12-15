@@ -1,4 +1,5 @@
 """Select and stream one sliced plate from an Orca project."""
+import hashlib
 import re
 import tempfile
 import zipfile
@@ -84,3 +85,46 @@ def extract_cloud_upload(src, limit, cancel=None):
         raise
     except (zipfile.BadZipFile, NotImplementedError, RuntimeError, EOFError) as exc:
         raise CloudError("Invalid sliced 3MF archive") from exc
+
+
+def build_export_passport(path, name, config_value, cancel=None, limit=128 * 1024 * 1024):
+    """Read only: bounded metadata for an exported plate, never modify the G-code."""
+    path = Path(path)
+    before = path.stat()
+    if not 0 < before.st_size <= limit:
+        raise CloudError("Export passport supports files up to 128 MiB")
+    digest = hashlib.sha256()
+    written = 0
+    tail = b""
+    with path.open("rb") as stream:
+        while True:
+            check_cancel(cancel)
+            block = stream.read(1024 * 1024)
+            if not block:
+                break
+            written += len(block)
+            if written > limit:
+                raise CloudError("Export passport size limit exceeded")
+            digest.update(block)
+            tail = (tail + block)[-65536:]
+    after = path.stat()
+    if (written != before.st_size or before.st_mtime_ns != after.st_mtime_ns
+            or before.st_size != after.st_size):
+        raise CloudError("Export changed while calculating passport")
+    config = {}
+    for key in ("printer_model", "printer_settings_id", "print_settings_id",
+                "filament_settings_id", "filament_type", "filament_colour",
+                "nozzle_diameter", "layer_height"):
+        value = config_value(key)
+        if value is not None:
+            config[key] = str(value)[:512]
+    comments = {}
+    for line in tail.decode("utf-8", errors="replace").splitlines():
+        key, sep, value = line.partition("=")
+        key = key.strip().lstrip(";").strip().lower()
+        if sep and key in ("estimated printing time (normal mode)", "filament used [mm]",
+                           "filament used [g]", "total filament used [g]"):
+            comments[key] = value.strip()[:256]
+    return {"name": str(name or path.name).replace(chr(92), "/").rsplit("/", 1)[-1][:256],
+            "size": written, "sha256": digest.hexdigest(), "config": config,
+            "estimates": comments}

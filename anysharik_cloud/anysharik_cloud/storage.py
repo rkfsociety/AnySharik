@@ -154,3 +154,16 @@ def save_state(state):
             _state_cache = None
         finally:
             path.unlink(missing_ok=True)
+
+
+def save_export_passport(passport):
+    """Keep only the latest local export, with no account credentials or source path."""
+    with _lock:
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(dir=DATA_DIR, delete=False) as tmp:
+            path = Path(tmp.name)
+        try:
+            path.write_text(json.dumps(passport, ensure_ascii=False), encoding="utf-8")
+            os.replace(path, DATA_DIR / "last_export.json")
+        finally:
+            path.unlink(missing_ok=True)
