@@ -1852,6 +1852,63 @@ body .history-filters input:focus,body .history-filters select:focus { outline:2
   .material-dialog .mat-modal-grid { grid-template-columns:1fr; gap:16px; }
   .material-preview-panel { padding:16px; }
 }
+/* Instrument panels: readable data, distinct live states, neutral idle controls. */
+.card-job { --job-tone:var(--accent); }
+.card-job[data-state="ready"] { --job-tone:var(--ok); }
+.card-job[data-state="paused"] { --job-tone:var(--warn); }
+.card-job[data-state="offline"] { --job-tone:var(--muted); }
+.card-job .job-body { gap:clamp(12px,1.3vw,30px); padding:4px 0; min-height:112px; }
+.card-job .ring-wrap,.card-job .ring { width:clamp(100px,7vw,156px); height:auto; aspect-ratio:1; }
+.card-job .ring { background:conic-gradient(var(--job-tone) calc(var(--p,0)*1%),var(--surface-2) 0); box-shadow:0 0 22px color-mix(in srgb,var(--job-tone) 13%,transparent); }
+.card-job .ring::after { width:85%; height:85%; background:radial-gradient(circle,color-mix(in srgb,var(--job-tone) 6%,var(--surface)),var(--surface)); box-shadow:inset 0 0 0 1px var(--panel-edge); }
+.card-job .ready .ring { background:color-mix(in srgb,var(--ok) 40%,var(--surface)); }
+.card-job .offline .ring { box-shadow:none; }
+.card-job .ready .ready-icon { width:36%; stroke-width:1.75; }
+#job-preview { object-fit:contain; border-radius:0; width:68%; height:49%; top:13%; }
+.card-job .job-state { font-size:clamp(24px,1.55vw,34px); }
+.card-job .job-file { white-space:normal; overflow-wrap:anywhere; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; }
+.job-stats { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:6px; margin:0 0 12px; }
+.job-stats[hidden] { display:none; }
+.job-stat { min-width:0; padding:8px 10px; background:var(--surface-2); border:1px solid var(--panel-edge); border-radius:var(--radius-sm); display:grid; gap:4px; }
+.job-stat span { font-size:11px; color:var(--muted); }
+.job-stat strong { font-size:clamp(12px,.85vw,17px); font-weight:650; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
+#job-controls button { border-radius:var(--radius-sm); }
+#job-controls button:not(.danger):not(:disabled) { color:var(--accent-text); background:var(--accent-soft); border-color:color-mix(in srgb,var(--accent) 45%,var(--panel-edge)); }
+.card-temps .control-tile { position:relative; background:var(--surface-2); justify-content:space-between; }
+.card-temps .control-tile:has(#temp-nozzle) { --instrument:var(--nozzle); }
+.card-temps .control-tile:has(#temp-bed) { --instrument:var(--bed); }
+.card-temps .control-tile:has(#temp-nozzle),.card-temps .control-tile:has(#temp-bed) { background:linear-gradient(150deg,color-mix(in srgb,var(--instrument) 9%,transparent),transparent 74%),var(--surface-2); }
+.card-temps .control-tile .metric-label { min-height:1.4em; }
+.card-temps .control-tile .metric-val { font-variant-numeric:tabular-nums; }
+.card-temps .control-tile .metric-label svg { color:var(--instrument,var(--muted)); }
+.fan-meter { height:4px; background:var(--surface-elevated); border-radius:999px; overflow:hidden; }
+.fan-meter span { display:block; height:100%; width:0; background:var(--accent-text); border-radius:inherit; transition:width var(--motion-fast); }
+#card-materials:not(.external) .ace-tray { border:0; background:transparent; padding:0; gap:8px; align-items:stretch; }
+#card-materials:not(.external) .spool-slot { border:1px solid var(--panel-edge); background:var(--surface-2); padding:12px 4px; justify-content:center; min-height:110px; gap:8px; }
+#card-materials:not(.external) .spool-slot:hover:not(:disabled) { border-color:var(--accent); background:var(--surface-hover); }
+#card-materials:not(.external) .spool-num { width:auto; min-width:24px; height:22px; border:1px solid var(--panel-edge); border-radius:6px; font-size:12px; }
+#card-materials:not(.external) .spool-type { max-width:100%; overflow-wrap:anywhere; font-weight:650; }
+#card-materials .slot-empty .spool-type { color:var(--muted); }
+#card-materials.external .ace-tray { background:linear-gradient(135deg,var(--accent-soft),transparent 75%),var(--surface-2); }
+#card-materials.external .spool-slot { border:1px solid transparent; }
+#card-materials.external .spool-slot:hover:not(:disabled) { border-color:var(--accent); }
+#card-axis .axis-stage { zoom:1; display:grid; grid-template-columns:minmax(0,1.5fr) minmax(0,1fr); align-items:stretch; gap:10px; }
+.axis-group { min-width:0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:10px; border:1px solid var(--panel-edge); background:var(--surface-2); border-radius:var(--radius-md); padding:10px 6px; }
+.axis-group-label { color:var(--muted); font-size:12px; font-weight:650; letter-spacing:.12em; }
+#card-axis .dpad { width:clamp(96px,8vw,164px); height:auto; aspect-ratio:1; background:var(--surface); }
+#card-axis .dpad-btn { width:29%; height:29%; background:var(--surface-2); border:1px solid var(--panel-edge); }
+#card-axis .dpad-home { width:31%; height:31%; background:var(--accent-soft); border:1px solid var(--accent); color:var(--accent-text); }
+#card-axis .z-rail { width:min(100%,82px); background:transparent; border:0; padding:0; gap:6px; }
+#card-axis .z-rail button { width:100%; min-height:32px; border:1px solid var(--panel-edge); }
+#card-axis .axis-hint { padding:8px 10px; border-radius:var(--radius-sm); background:var(--accent-soft); }
+#card-axis.motion-unavailable .axis-hint { background:var(--surface-2); }
+#card-axis.motion-unavailable .axis-group { border-color:var(--border); }
+.temperature-history .legend span { padding:4px 8px; background:var(--surface-2); border-radius:6px; font-variant-numeric:tabular-nums; }
+@media (max-width:420px) {
+  .card-job .ring-wrap,.card-job .ring { width:88px; }
+  .job-stat { padding:7px 5px; }
+  #card-materials:not(.external) .ace-tray { grid-template-columns:repeat(2,minmax(0,1fr)); }
+}
 </style>
 </head>
 <body>
@@ -1967,7 +2024,7 @@ body .history-filters input:focus,body .history-filters select:focus { outline:2
         </div>
         <div class="job-body">
           <div class="ring-wrap">
-            <div class="ring" id="progress-ring"></div>
+            <div class="ring" id="progress-ring" role="progressbar" aria-label="Print progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"></div>
             <img id="job-preview" hidden alt="" onerror="this.hidden=true">
             <span class="ring-text" id="progress-text">0%</span>
             <svg class="ready-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 5 5L20 7"/></svg>
@@ -1976,9 +2033,13 @@ body .history-filters input:focus,body .history-filters select:focus { outline:2
             <span class="badge" id="job-badge"><span class="dot" id="job-badge-dot"></span><span id="job-badge-text">Idle</span></span>
             <div class="job-state" id="job-state">Idle</div>
             <div class="job-file" id="job-file">No active print</div>
-            <div class="metric-sub" id="job-details" style="display:none"></div>
             <div class="metric-sub" id="last-update">Waiting for status</div>
           </div>
+        </div>
+        <div id="job-details" class="job-stats" hidden>
+          <div class="job-stat"><span>Layers</span><strong id="job-layers">—</strong></div>
+          <div class="job-stat"><span>Remaining</span><strong id="job-remaining">—</strong></div>
+          <div class="job-stat"><span>ETA</span><strong id="job-eta">—</strong></div>
         </div>
         <div class="controls" id="job-controls" style="display:none">
           <button id="btn-pause" class="btn-inline" onclick="sendControl('pause')" disabled>
@@ -2037,14 +2098,17 @@ body .history-filters input:focus,body .history-filters select:focus { outline:2
           <div class="control-tile" onclick="openControlModal()">
             <div class="metric-label"><svg width="14" height="14" aria-hidden="true"><use href="#fan-art"/></svg>Model Fan</div>
             <div class="metric-val inline-val" id="fan-model" onclick="editInlineControl(event, 'fan_model')" title="Click number to edit">--</div>
+            <div class="fan-meter" aria-hidden="true"><span id="bar-fan-model"></span></div>
           </div>
           <div class="control-tile" onclick="openControlModal()">
             <div class="metric-label"><svg width="14" height="14" aria-hidden="true"><use href="#fan-art"/></svg>Aux Fan</div>
             <div class="metric-val inline-val" id="fan-aux" onclick="editInlineControl(event, 'fan_aux')" title="Click number to edit">--</div>
+            <div class="fan-meter" aria-hidden="true"><span id="bar-fan-aux"></span></div>
           </div>
           <div class="control-tile" onclick="openControlModal()">
             <div class="metric-label"><svg width="14" height="14" aria-hidden="true"><use href="#fan-art"/></svg>Exhaust</div>
             <div class="metric-val inline-val" id="fan-exhaust" onclick="editInlineControl(event, 'fan_exhaust')" title="Click number to edit">--</div>
+            <div class="fan-meter" aria-hidden="true"><span id="bar-fan-exhaust"></span></div>
           </div>
         </div>
         <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:10px;padding-top:10px;border-top:1px solid var(--border)">
@@ -2148,6 +2212,8 @@ body .history-filters input:focus,body .history-filters select:focus { outline:2
           <button class="step-btn" onclick="setAxisStep(this,50)">50 mm</button>
         </div>
         <div class="axis-stage">
+          <div class="axis-group axis-xy">
+            <div class="axis-group-label">XY</div>
           <div class="dpad">
             <button class="dpad-btn dpad-n" onclick="requestAxis('Y',+1)">Y+</button>
             <button class="dpad-btn dpad-w" onclick="requestAxis('X',-1)">X-</button>
@@ -2155,10 +2221,14 @@ body .history-filters input:focus,body .history-filters select:focus { outline:2
             <button class="dpad-btn dpad-e" onclick="requestAxis('X',+1)">X+</button>
             <button class="dpad-btn dpad-s" onclick="requestAxis('Y',-1)">Y-</button>
           </div>
+          </div>
+          <div class="axis-group axis-z">
+            <div class="axis-group-label">Z</div>
           <div class="z-rail">
             <button onclick="requestAxis('Z',-1)" title="Raise bed">↑ Z−</button>
             <button onclick="requestAxis('Z',0)" title="Home Z"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 10v10h14V10"/></svg></button>
             <button onclick="requestAxis('Z',+1)" title="Lower bed">↓ Z+</button>
+          </div>
           </div>
         </div>
         <div id="motion-note" class="axis-hint">Home axes before moving. Check clearance.</div>
@@ -2399,7 +2469,7 @@ body .history-filters input:focus,body .history-filters select:focus { outline:2
 <script>
 const q = id => document.getElementById(id);
 const ru = {
-  "Permissions":"Разрешения","Search by name":"Поиск по названию",
+  "Permissions":"Разрешения","Layers":"Слои","ETA":"Завершение","Print progress":"Прогресс печати",
   "Preparing file…":"Подготовка файла…","Upload G-code":"Загрузить G-code","Uploading file…":"Загрузка файла…","File uploaded to Anycubic Cloud.":"Файл загружен в Anycubic Cloud.",
   "Choose a non-empty G-code file up to 128 MiB":"Выберите непустой G-code размером до 128 МиБ",
   "Cloud upload failed. Refresh the file list before retrying.":"Не удалось загрузить файл. Обновите список перед повторной попыткой.",
@@ -3045,6 +3115,7 @@ function sendMove() {
 
 function updateMotion() {
   const enabled = app.motion && Date.now()-app.motionAt <= 15000;
+  q("card-axis").classList.toggle("motion-unavailable",!enabled);
   if (!enabled || (app.repeat && performance.now() >= app.repeat.until)) clearRepeat();
   document.querySelectorAll("#card-axis button").forEach(btn => btn.disabled = !enabled || app.axisPending);
   q("motion-note").textContent = t(enabled ? "Home axes before moving. Check clearance." : "Requires a connected, idle Kobra S1.");
@@ -3088,7 +3159,7 @@ function renderMaterials() {
     const ext = app.externalSpool || { type: "Empty", color: "" };
     const empty = !ext.type || ext.type === "Empty";
     const style = empty ? "" : `style="--spool-color:${esc(ext.color || "#28302A")}"`;
-    tray.innerHTML = `<button class="spool-slot" onclick="openMaterialModal(-1)" title="External spool">
+    tray.innerHTML = `<button class="spool-slot" ${chosen?.online ? "" : "disabled"} onclick="openMaterialModal(-1)" title="External spool">
       <div class="spool-drum ${empty ? "empty" : ""}" ${style}></div>
       <span class="spool-type">${esc(empty ? t("Empty") : ext.type)}</span>
       <span class="external-label">${t("External spool")}</span>
@@ -3104,10 +3175,10 @@ function renderMaterials() {
   tray.innerHTML = app.slots.map((s, idx) => {
     const empty = !s.type || s.type === "Empty";
     const style = empty ? "" : `style="--spool-color:${esc(s.color || "#28302A")}"`;
-    return `<button class="spool-slot" onclick="openMaterialModal(${idx})" title="Configure slot ${idx + 1}">
+    return `<button class="spool-slot ${empty ? "slot-empty" : ""}" ${chosen?.online ? "" : "disabled"} onclick="openMaterialModal(${idx})" title="Configure slot ${idx + 1}">
+      <span class="spool-num">${idx + 1}</span>
       <div class="spool-drum ${empty ? "empty" : ""}" ${style}></div>
       <span class="spool-type">${esc(empty ? t("Empty") : s.type)}</span>
-      <span class="spool-num">${idx + 1}</span>
     </button>`;
   }).join("");
   q("dry-switch").classList.toggle("on", !!app.drying.on);
@@ -3321,9 +3392,9 @@ function applyTargetValue(key, val) {
   app.targets[key] = num;
   if (key === "nozzle" || key === "bed") showTarget(key, num);
   else if (key === "chamber") setText("temp-chamber-target", "/" + num + "°C");
-  else if (key === "fan_model") setText("fan-model", num + "%");
-  else if (key === "fan_aux") setText("fan-aux", num + "%");
-  else if (key === "fan_exhaust") setText("fan-exhaust", num + "%");
+  else if (key === "fan_model") renderFanValue("model", num);
+  else if (key === "fan_aux") renderFanValue("aux", num);
+  else if (key === "fan_exhaust") renderFanValue("exhaust", num);
   return num;
 }
 
@@ -3524,6 +3595,12 @@ function renderPrinters() {
   }
 }
 
+function renderFanValue(id, value) {
+  const valid = value != null && Number.isFinite(Number(value));
+  const percent = valid ? Math.max(0,Math.min(100,Number(value))) : 0;
+  setText("fan-"+id, valid ? percent+"%" : "—");
+  q("bar-fan-"+id).style.width = percent+"%";
+}
 function tempRatio(cur, target) {
   if (cur == null) return 0;
   const max = target && target > 0 ? target : 100;
@@ -3572,31 +3649,32 @@ function renderStatus(s, isMqtt) {
   q("btn-pause").disabled = !isPrinting;
   q("btn-resume").disabled = !isPaused;
   q("btn-cancel").disabled = !isActiveJob;
-  q("progress-ring").style.setProperty("--p", isOnline ? progress : 0);
-  q("progress-text").textContent = (isOnline ? progress : 0) + "%";
-  q("progress-ring").parentElement.classList.toggle("ready", isOnline && !progress && ["idle","ready"].includes(lower));
+  const ring = q("progress-ring");
+  const ready = isOnline && !isActiveJob && !progress && ["idle","ready"].includes(lower);
+  ring.style.setProperty("--p", isOnline ? progress : 0);
+  ring.setAttribute("aria-valuenow",String(isOnline ? progress : 0));
+  ring.setAttribute("aria-label",t("Print progress"));
+  ring.parentElement.classList.toggle("ready", ready);
+  ring.parentElement.classList.toggle("paused", isPaused);
+  ring.parentElement.classList.toggle("offline", !isOnline);
+  ring.parentElement.classList.toggle("active-job", isActiveJob);
+  q("progress-text").textContent = isOnline && isActiveJob ? progress + "%" : "—";
+  ring.hidden = false;
+  ring.parentElement.closest(".card-job").dataset.state = !isOnline ? "offline" : ready ? "ready" : isPaused ? "paused" : isActiveJob ? "active" : "idle";
   q("job-state").textContent = t(stateText);
   q("job-badge").hidden = !isActiveJob && isOnline;
   q("job-badge").className = "badge " + tone;
   q("job-badge-dot").className = "dot " + (tone === "ok" ? "online" : tone === "danger" ? "offline" : tone);
   q("job-badge-text").textContent = t(isActiveJob ? "Active job" : "Disconnected");
   q("job-file").textContent = t(isOnline ? (s.file || "No active print") : "Printer is offline");
-  const detailParts = [];
-  if (isOnline && s.total_layers > 0) {
-    detailParts.push((russian ? "Слой " : "Layer ") + (s.curr_layer != null ? s.curr_layer : 0) + "/" + s.total_layers);
-  }
-  if (isOnline && s.remain_min > 0) {
-    const h = Math.floor(s.remain_min / 60);
-    const m = s.remain_min % 60;
-    detailParts.push((russian ? "Осталось " : "Left ") + (h ? h + (russian?" ч ":"h ") : "") + m + (russian?" мин":"m"));
-    const eta = new Date(Date.now() + s.remain_min * 60000);
-    detailParts.push((russian?"К\u00a0":"ETA\u00a0") + eta.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }));
-  }
-  const detailsEl = q("job-details");
-  if (detailsEl) {
-    detailsEl.textContent = detailParts.join(" • ");
-    detailsEl.style.display = detailParts.length ? "block" : "none";
-  }
+  const layers = isActiveJob && Number(s.total_layers)>0;
+  const remaining = isActiveJob && s.remain_min != null && Number.isFinite(Number(s.remain_min)) && Number(s.remain_min)>0;
+  q("job-details").hidden = !isActiveJob;
+  setText("job-layers",layers ? (s.curr_layer != null ? s.curr_layer : "—") + "/" + s.total_layers : "—");
+  const minutes = remaining ? Math.ceil(Number(s.remain_min)) : 0;
+  const hours = Math.floor(minutes/60), mins = minutes%60;
+  setText("job-remaining",remaining ? (hours ? hours+(russian?" ч ":"h ") : "")+mins+(russian?" мин":"m") : "—");
+  setText("job-eta",remaining && !isPaused ? new Date(Date.now()+minutes*60000).toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"}) : "—");
   if (s.light_on != null) {
     app.lightOn = !!s.light_on;
   }
@@ -3618,9 +3696,9 @@ function renderStatus(s, isMqtt) {
     setText("temp-bed", isOnline && s.bed != null ? s.bed + "°C" : "--°C");
     showTarget("bed", isOnline ? s.bed_target : null);
     q("bar-bed").style.width = isOnline ? tempRatio(s.bed, s.bed_target) + "%" : "0%";
-    setText("fan-model", isOnline ? (app.targets.fan_model || 0) + "%" : "--");
-    setText("fan-aux", isOnline ? (app.targets.fan_aux || 0) + "%" : "--");
-    setText("fan-exhaust", isOnline ? (app.targets.fan_exhaust || 0) + "%" : "--");
+    renderFanValue("model", isOnline ? app.targets.fan_model : null);
+    renderFanValue("aux", isOnline ? app.targets.fan_aux : null);
+    renderFanValue("exhaust", isOnline ? app.targets.fan_exhaust : null);
   }
   if (Array.isArray(s.slots) && s.slots.length) {
     app.slots = s.slots;

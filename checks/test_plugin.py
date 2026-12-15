@@ -940,6 +940,21 @@ class PluginTests(unittest.TestCase):
         self.assertIn('id="account-profile-email"', ui)
         self.assertIn('class="permission-note"', ui)
 
+    def test_dashboard_instruments_preserve_existing_controls(self):
+        ui = p.CloudPage().get_ui()
+        for element in ("job-layers", "job-remaining", "job-eta", "bar-fan-model",
+                        "bar-fan-aux", "bar-fan-exhaust"):
+            self.assertIn('id="' + element + '"', ui)
+        self.assertIn('class="job-stats" hidden', ui)
+        self.assertIn('class="axis-group axis-xy"', ui)
+        self.assertIn('class="axis-group axis-z"', ui)
+        self.assertIn("requestAxis('Z',-1)", ui)
+        self.assertIn("requestAxis('Z',+1)", ui)
+        self.assertIn("requestAxis('XY',0)", ui)
+        self.assertIn('remaining && !isPaused', ui)
+        self.assertIn('!isActiveJob', ui)
+        self.assertIn('motion-unavailable', ui)
+
     def test_shared_design_tokens_and_accessible_states(self):
         ui = p.CloudPage().get_ui()
         for token in ("--surface-elevated", "--border-strong", "--radius-lg",
