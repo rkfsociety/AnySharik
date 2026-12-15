@@ -1680,6 +1680,7 @@ button.danger.armed {
     <div class="dashboard-tools">
       <div><b id="connection">Telemetry idle</b><span id="connection-note"></span>
         <span class="diagnostics" hidden><button type="button" aria-label="MQTT" aria-describedby="mqtt-detail">i</button><span id="mqtt-detail" role="tooltip"></span></span></div>
+      <button id="files-button" onclick="openHistoryModal('files')" disabled>Cloud files</button>
       <button id="history-button" onclick="openHistoryModal()" disabled>Print history</button>
       <button id="language" onclick="switchLanguage()">RU</button>
     </div>
@@ -1907,16 +1908,16 @@ button.danger.armed {
       <h2 id="history-title">Print history</h2>
       <button class="banner-close" onclick="closeHistoryModal()" title="Close">&times;</button>
     </div>
-    <p>Print jobs in your Anycubic Cloud account. Filters apply to the current page.</p>
+    <p id="history-description">Print jobs in your Anycubic Cloud account. Filters apply to the current page.</p>
     <div class="history-filters">
       <label><span>Search by name</span><input id="history-search" type="search" oninput="renderHistory()"></label>
-      <label><span>Printer</span><select id="history-printer" onchange="renderHistory()"></select></label>
-      <label><span>Status</span><select id="history-state-filter" onchange="renderHistory()"></select></label>
+      <label id="history-printer-filter"><span>Printer</span><select id="history-printer" onchange="renderHistory()"></select></label>
+      <label id="history-status-filter"><span>Status</span><select id="history-state-filter" onchange="renderHistory()"></select></label>
     </div>
     <div class="history-scroll" id="history-scroll">
       <table class="history-table">
         <colgroup><col style="width:40%"><col style="width:22%"><col style="width:23%"><col style="width:15%"></colgroup>
-        <thead><tr><th>File name</th><th>Printer</th><th>Created</th><th>Status</th></tr></thead>
+        <thead><tr><th>File name</th><th id="history-column-2">Printer</th><th id="history-column-3">Created</th><th id="history-column-4">Status</th></tr></thead>
         <tbody id="history-list" aria-live="polite"></tbody>
       </table>
     </div>
@@ -2088,6 +2089,7 @@ button.danger.armed {
   <div class="modal">
     <h2>Anycubic Cloud Account</h2>
     <p>Sign in on the official Anycubic Cloud page. Your password is never sent to this plugin.</p>
+    <p>For stable operation, enable Full access in Plugins → AnySharik → Permissions if you trust this plugin. This bypasses some OrcaSlicer permission checks.</p>
     <div class="modal-actions">
       <button class="danger" onclick="logoutAccount()">Disconnect</button>
       <div class="modal-right">
@@ -2101,6 +2103,9 @@ button.danger.armed {
 <script>
 const q = id => document.getElementById(id);
 const ru = {
+  "Cloud files":"Облачные файлы","Cloud files in your Anycubic account. Search applies to the current page.":"Облачные файлы аккаунта Anycubic. Поиск действует на текущую страницу.",
+  "Size":"Размер","Format":"Формат","Uploaded":"Дата загрузки","Loading cloud files…":"Загрузка облачных файлов…","Unable to load cloud files":"Не удалось загрузить облачные файлы","No files on this page.":"На этой странице нет файлов.","No matching files":"Нет подходящих файлов",
+  "For stable operation, enable Full access in Plugins → AnySharik → Permissions if you trust this plugin. This bypasses some OrcaSlicer permission checks.":"Для стабильной работы включите «Полный доступ» в Плагины → AnySharik → Разрешения, если доверяете плагину. Этот режим обходит часть проверок разрешений OrcaSlicer.",
   "Print history":"История печати","Print jobs in your Anycubic Cloud account. Filters apply to the current page.":"Задания аккаунта Anycubic Cloud. Фильтры действуют на текущую страницу.",
   "Search by name":"Поиск по названию","All printers":"Все принтеры","All statuses":"Все статусы","File name":"Имя файла","Created":"Дата создания","Status":"Статус",
   "No matching jobs":"Нет подходящих заданий","Shown":"Показано",
@@ -2222,6 +2227,7 @@ const app = {
   drying: { on: false, cur: null, target: 55, hours: 8, preset: "PETG" },
   targets: { nozzle: 0, bed: 0, chamber: 0, fan_model: 0, fan_aux: 0, fan_exhaust: 0 },
   lastStatus: null,
+  historyMode: "history",
   history: { request: 0, page: 1, entries: [], loading: false, error: false, hasMore: false },
   editingInline: false,
 };
@@ -2230,8 +2236,9 @@ function esc(v) {
   return String(v).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 }
 
-function openHistoryModal() {
+function openHistoryModal(mode="history") {
   if (!app.auth) return;
+  app.historyMode = mode === "files" ? "files" : "history";
   q("history-modal").classList.add("open");
   resetHistoryFilters();
   requestHistory(1);
@@ -2249,7 +2256,7 @@ function requestHistory(page) {
   app.history = {request:app.history.request+1, page, entries:[], loading:true, error:false, hasMore:false};
   q("history-scroll").scrollTop = 0;
   renderHistory();
-  orca.postMessage({action:"history", page, request_id:app.history.request});
+  orca.postMessage({action:app.historyMode, page, request_id:app.history.request});
 }
 function historyDate(value) {
   const raw = String(value || "");
@@ -2272,7 +2279,14 @@ function historyOptions(select, options, fallback) {
   select.value = previous;
 }
 function renderHistory() {
-  const h = app.history;
+  const h = app.history, files = app.historyMode === "files";
+  q("history-title").textContent = t(files ? "Cloud files" : "Print history");
+  q("history-description").textContent = t(files ? "Cloud files in your Anycubic account. Search applies to the current page." : "Print jobs in your Anycubic Cloud account. Filters apply to the current page.");
+  q("history-column-2").textContent = t(files ? "Size" : "Printer");
+  q("history-column-3").textContent = t(files ? "Uploaded" : "Created");
+  q("history-column-4").textContent = t(files ? "Format" : "Status");
+  q("history-printer-filter").style.display = files ? "none" : "";
+  q("history-status-filter").style.display = files ? "none" : "";
   q("history-page").textContent = h.page;
   q("history-refresh").disabled = h.loading;
   q("history-prev").disabled = h.loading || h.page <= 1;
@@ -2288,8 +2302,8 @@ function renderHistory() {
   const printerFilter = q("history-printer").value, statusFilter = q("history-state-filter").value;
   const entries = h.entries.filter(entry =>
     (!search || String(entry.name || "").toLocaleLowerCase().includes(search)) &&
-    (!printerFilter || entry.printer_id === printerFilter) &&
-    (!statusFilter || entry.state === statusFilter));
+    (files || ((!printerFilter || entry.printer_id === printerFilter) &&
+    (!statusFilter || entry.state === statusFilter))));
   q("history-count").textContent = h.loading || h.error ? "" : t("Shown") + ": " + entries.length + " / " + h.entries.length;
   const list = q("history-list");
   list.replaceChildren();
@@ -2297,7 +2311,7 @@ function renderHistory() {
     const row = document.createElement("tr"), empty = document.createElement("td");
     empty.colSpan = 4;
     empty.className = "empty-box";
-    empty.textContent = t(h.loading ? "Loading print history…" : h.error ? "Unable to load print history" : h.entries.length ? "No matching jobs" : "No print jobs on this page.");
+    empty.textContent = t(files ? (h.loading ? "Loading cloud files…" : h.error ? "Unable to load cloud files" : h.entries.length ? "No matching files" : "No files on this page.") : (h.loading ? "Loading print history…" : h.error ? "Unable to load print history" : h.entries.length ? "No matching jobs" : "No print jobs on this page."));
     row.append(empty);
     list.append(row);
     return;
@@ -2309,14 +2323,14 @@ function renderHistory() {
     name.textContent = entry.name || t("Unknown file");
     const printer = document.createElement("td");
     printer.className = "history-meta";
-    printer.textContent = entry.printer || (entry.printer_id ? t("Printer") + " #" + entry.printer_id : t("Unknown printer"));
+    printer.textContent = files ? (Number.isFinite(entry.size) ? (entry.size >= 1048576 ? (entry.size / 1048576).toFixed(2) + " MB" : (entry.size / 1024).toFixed(1) + " KB") : "—") : (entry.printer || (entry.printer_id ? t("Printer") + " #" + entry.printer_id : t("Unknown printer")));
     const date = document.createElement("td");
     date.className = "history-meta";
     date.textContent = historyDate(entry.created);
     const cell = document.createElement("td"), state = document.createElement("span");
     const status = ["Completed","Stopped","Printing","Paused"].includes(entry.state) ? entry.state : "Unknown";
-    state.className = "history-state " + status.toLowerCase();
-    state.textContent = t(status);
+    state.className = "history-state " + (files ? "" : status.toLowerCase());
+    state.textContent = files ? (entry.format || "—") : t(status);
     cell.append(state);
     row.append(name,printer,date,cell);
     list.append(row);
@@ -2873,6 +2887,7 @@ function renderAuth() {
   dot.className = "dot " + (app.auth ? "online" : "offline");
   q("auth-label").textContent = app.auth ? (app.email || "Connected") : "Not connected";
   q("history-button").disabled = !app.auth;
+  q("files-button").disabled = !app.auth;
 }
 
 function printerArt(model) {

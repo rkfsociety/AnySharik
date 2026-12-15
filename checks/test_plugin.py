@@ -564,6 +564,30 @@ class PluginTests(unittest.TestCase):
         self.assertIn('position:sticky; top:0;', html)
         self.assertIn('height:min(76vh,760px)', html)
 
+    def test_cloud_files_read_only_pagination(self):
+        client = api.CloudApi()
+        client.request = Mock(return_value={"data": [{"old_filename": "model.gcode",
+            "filename": "stored-key", "size": "4096", "time": 1760000000,
+            "file_extension": "gcode", "url": "https://example.invalid/private"}]})
+        result = client.cloud_files(2)
+        client.request.assert_called_once_with("POST", "/work/index/files", {"page": 2, "limit": 20})
+        self.assertEqual(result, {"page": 2, "has_more": False, "entries": [
+            {"name": "model.gcode", "size": 4096, "created": "1760000000", "format": "gcode"}]})
+        with self.assertRaises(p.CloudError):
+            client.cloud_files(0)
+        client.request.return_value = {"data": None}
+        with self.assertRaises(p.CloudError):
+            client.cloud_files()
+
+    def test_cloud_files_use_account_scoped_collection(self):
+        self.api.cloud_files.return_value = {"page": 1, "entries": [], "has_more": False}
+        self.agent.load_print_history(self.page, 1, 21, "test", collection="files")
+        self.api.cloud_files.assert_called_once_with(1)
+        self.api.print_history.assert_not_called()
+        self.assertEqual(self.page.post_message.call_args.args[0]["history_request"], 21)
+        self.agent.load_print_history(self.page, 1, 22, "wrong", collection="files")
+        self.api.cloud_files.assert_called_once()
+
     def test_history_pagination_and_safe_projection(self):
         client = api.CloudApi()
         job = {"id": 5, "printer_id": 1, "gcode_name": "model.gcode", "print_status": 2,

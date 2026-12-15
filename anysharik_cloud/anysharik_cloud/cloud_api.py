@@ -257,6 +257,32 @@ class CloudApi:
             })
         return {"page": page, "entries": entries, "has_more": len(jobs) >= 20 and page < 10000}
 
+    def cloud_files(self, page=1):
+        # Community-documented Anycubic file listing: read-only POST with pagination.
+        if type(page) is not int or not 1 <= page <= 10000:
+            raise CloudError("Invalid files page")
+        response = self.request("POST", "/work/index/files", {"page": page, "limit": 20})
+        files = response.get("data")
+        if not isinstance(files, list):
+            raise CloudError("Cloud returned an invalid file list")
+        entries = []
+        for item in files[:20]:
+            if not isinstance(item, dict):
+                continue
+            def field(key, limit):
+                value = item.get(key)
+                return str(value)[:limit] if isinstance(value, (str, int, float)) else ""
+            try:
+                size = int(item.get("size"))
+                if not 0 <= size <= 2**53 - 1:
+                    size = None
+            except (TypeError, ValueError, OverflowError):
+                size = None
+            entries.append({"name": field("old_filename", 512) or field("filename", 512),
+                            "size": size, "created": field("time", 64),
+                            "format": field("file_extension", 32)})
+        return {"page": page, "entries": entries, "has_more": len(files) >= 20 and page < 10000}
+
     def _wait_for_print(self, printer_id, filename, previous_ids=()):
         expected_name = _job_name(filename)
         previous_ids = set(previous_ids)
