@@ -39,6 +39,25 @@ PAGE = r"""<!doctype html>
   --shadow-popover: 0 12px 32px #00000030;
   --shadow-modal: 0 24px 80px #00000055;
   --motion-fast: 160ms ease;
+  --canvas: var(--bg);
+  --panel-edge: var(--border-strong);
+}
+:root[data-orca-theme="dark"] {
+  --canvas: color-mix(in srgb,var(--bg) 42%,#0d151a);
+  --surface: color-mix(in srgb,var(--bg) 67%,#152128);
+  --surface-2: color-mix(in srgb,var(--surface) 91%,var(--fg));
+  --surface-elevated: color-mix(in srgb,var(--surface) 85%,var(--fg));
+  --panel-edge: color-mix(in srgb,var(--fg) 12%,transparent);
+  --muted: color-mix(in srgb,var(--orca-muted,#a4b4b8) 78%,var(--fg));
+}
+:root[data-orca-theme="light"] {
+  --canvas: color-mix(in srgb,var(--bg) 92%,#dce7e9);
+  --surface: color-mix(in srgb,var(--bg) 74%,white);
+  --surface-2: color-mix(in srgb,var(--surface) 95%,var(--fg));
+  --surface-elevated: color-mix(in srgb,var(--surface) 91%,var(--fg));
+  --ok:#18754f;
+  --warn:#85530e;
+  --danger:#ac3241;
 }
 /* Native theme variables take precedence over fallback colors. */
 @media (prefers-color-scheme: light) {
@@ -74,18 +93,18 @@ html, body {
   height: 100%;
   overflow: hidden;
 }
-body {
+html body {
   margin: 0;
   font-variant-numeric: tabular-nums;
-  background: radial-gradient(ellipse at 82% 0%,var(--accent-soft),transparent 44%),var(--bg);
+  background: radial-gradient(ellipse at 82% 0%,var(--accent-soft),transparent 44%),var(--canvas);
   color: var(--fg);
   font: 14px/1.45 var(--font);
 }
-button, input, select {
+body button, body input, body select {
   font: inherit;
   color: inherit;
 }
-button {
+body button {
   border: 1px solid var(--border-strong);
   background: var(--surface-2);
   border-radius: var(--radius-sm);
@@ -94,15 +113,16 @@ button {
   transition: border-color var(--motion-fast), background-color var(--motion-fast), opacity var(--motion-fast), box-shadow var(--motion-fast);
   font-weight: 550;
 }
-button:hover:not(:disabled) {
+body button:hover:not(:disabled) {
+  filter: none;
   border-color: color-mix(in srgb,var(--accent) 55%,var(--border));
   background: var(--surface-hover);
 }
-button:focus-visible, input:focus-visible, select:focus-visible {
+body button:focus-visible, body input:focus-visible, body select:focus-visible {
   outline: 2px solid var(--accent-text);
   outline-offset: -2px;
 }
-button:disabled {
+body button:disabled {
   opacity: .45;
   cursor: default;
 }
@@ -1737,7 +1757,7 @@ button.danger.armed:hover:not(:disabled) {
   .history-table th,.history-table td { padding:8px; }
 }
 /* Shared component variants */
-select, select option { background:var(--surface-2); color:var(--fg); }
+body select, body select option { background:var(--surface-2); color:var(--fg); }
 input[type="checkbox"] { accent-color:var(--accent); }
 .dashboard-tools { padding:2px 0 10px; border-bottom:1px solid var(--border); }
 .sidebar .brand { padding:0 3px var(--space-3); }
@@ -1778,6 +1798,59 @@ input[type="checkbox"] { accent-color:var(--accent); }
 }
 @media (prefers-reduced-motion: reduce) {
   *,*::before,*::after { animation-duration:0.01ms !important; transition-duration:0.01ms !important; }
+}
+/* Native Orca defaults are injected late. Component-specific selectors keep
+   secondary actions neutral without removing the host stylesheet. */
+body button:not(:disabled):active { box-shadow:inset 0 1px 3px #00000018; }
+body .banner-close { border:0; background:transparent; color:var(--muted); padding:0; width:30px; height:30px; font-size:22px; display:grid; place-items:center; border-radius:var(--radius-sm); }
+body .banner-close:hover:not(:disabled) { background:var(--surface-2); color:var(--fg); }
+.card { border-color:var(--panel-edge); box-shadow:var(--shadow-card),0 6px 22px #0000000c; }
+.card-job { border-color:color-mix(in srgb,var(--accent) 32%,var(--panel-edge)); }
+.sidebar { background:var(--surface); border-color:var(--panel-edge); }
+.control-tile { border-color:var(--panel-edge); }
+.dashboard-tools > button { border-radius:var(--radius-sm); }
+#files-button { color:var(--accent-text); background:var(--accent-soft); border-color:color-mix(in srgb,var(--accent) 35%,var(--panel-edge)); }
+#language { color:var(--muted); }
+.history-scroll { border-color:var(--panel-edge); }
+.history-table { border-collapse:separate; }
+.history-table th,.history-table td { border-bottom:0; }
+.history-table th { letter-spacing:.015em; }
+.history-table td { border-top:1px solid var(--panel-edge); }
+.history-table tbody tr:first-child td { border-top:0; }
+.history-table tbody tr:nth-child(even) td { background:color-mix(in srgb,var(--surface) 60%,var(--surface-2)); }
+.history-table tbody tr:hover td { background:var(--surface-hover); }
+.history-file-preview { border-color:var(--panel-edge); }
+.history-file-details span { padding:2px 6px; background:var(--surface-2); border-radius:5px; }
+.history-toolbar { border-top:1px solid var(--panel-edge); padding-top:12px; }
+.history-filters label { font-size:13px; }
+body .history-filters input,body .history-filters select { min-height:38px; border-radius:var(--radius-sm); background:var(--surface-2); padding:8px 10px; }
+body .history-filters input:focus,body .history-filters select:focus { outline:2px solid var(--accent-text); outline-offset:-2px; }
+#history-modal[data-mode="files"] .history-filters label:first-child { flex:2 1 220px; }
+#history-modal[data-mode="files"] .history-filters #history-format-filter { flex:1 1 130px; }
+#history-modal[data-mode="files"] .history-filters .history-order { flex:1 1 160px; }
+.modal-head { gap:12px; }
+.modal-actions { border-top:1px solid var(--panel-edge); padding-top:14px; flex-wrap:wrap; }
+.modal .modal-head h2 { margin:0; }
+.modal.material-dialog { max-width:760px; }
+.material-dialog .mat-modal-grid { grid-template-columns:220px minmax(0,1fr); gap:24px; }
+.material-preview-panel { display:flex; flex-direction:column; align-items:center; justify-content:center; padding:24px 12px; background:var(--surface-2); border:1px solid var(--panel-edge); border-radius:var(--radius-lg); }
+#mat-preview-drum { width:80px; height:104px; margin:0 auto 14px; }
+#mat-preview-type { font-size:18px; }
+.material-feed-actions { display:flex; flex-wrap:wrap; justify-content:center; gap:8px; margin-top:14px; }
+.material-color-field { margin-top:16px; }
+.material-color-field .swatch-grid { gap:10px; }
+.material-dialog .select-trigger { min-height:40px; }
+.modal.account-dialog { max-width:520px; }
+.account-profile { display:flex; align-items:center; gap:14px; padding:14px; margin-bottom:16px; border-radius:var(--radius-md); background:var(--surface-2); border:1px solid var(--panel-edge); }
+.account-avatar { flex:none; width:46px; height:46px; display:grid; place-items:center; border-radius:var(--radius-md); color:var(--accent-text); background:var(--accent-soft); }
+.account-profile-text { min-width:0; display:grid; gap:3px; }
+.account-profile-text strong { overflow-wrap:anywhere; font-size:15px; }
+.permission-note { padding:12px 14px; border:1px solid color-mix(in srgb,var(--warn) 40%,var(--panel-edge)); border-radius:var(--radius-md); background:color-mix(in srgb,var(--warn) 7%,var(--surface)); }
+.permission-note strong { color:var(--warn); font-size:13px; }
+.permission-note p { margin:5px 0 0; line-height:1.55; }
+@media (max-width:680px) {
+  .material-dialog .mat-modal-grid { grid-template-columns:1fr; gap:16px; }
+  .material-preview-panel { padding:16px; }
 }
 </style>
 </head>
@@ -1882,8 +1955,8 @@ input[type="checkbox"] { accent-color:var(--accent); }
     <div class="dashboard-tools">
       <div><b id="connection">Telemetry idle</b><span id="connection-note"></span>
         <span class="diagnostics" hidden><button type="button" aria-label="MQTT" aria-describedby="mqtt-detail">i</button><span id="mqtt-detail" role="tooltip"></span></span></div>
-      <button id="files-button" onclick="openHistoryModal('files')" disabled>Cloud files</button>
-      <button id="history-button" onclick="openHistoryModal()" disabled>Print history</button>
+      <button id="files-button" class="btn-inline" onclick="openHistoryModal('files')" disabled><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M7 18h11a4 4 0 0 0 0-8h-1a6 6 0 0 0-11.6 1A3.5 3.5 0 0 0 7 18Z"/></svg>Cloud files</button>
+      <button id="history-button" class="btn-inline" onclick="openHistoryModal()" disabled><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M3 11a9 9 0 1 1 2.7 6.4M3 4v7h7M12 7v5l3 2"/></svg>Print history</button>
       <button id="language" onclick="switchLanguage()">RU</button>
     </div>
     <div class="grid">
@@ -2197,17 +2270,17 @@ input[type="checkbox"] { accent-color:var(--accent); }
 </div>
 
 <div id="material-modal" class="modal-backdrop" onclick="if(event.target===this)closeMaterialModal()">
-  <div class="modal wide" style="max-width:620px">
+  <div class="modal wide material-dialog" role="dialog" aria-modal="true" aria-labelledby="material-title">
     <div class="modal-head">
-      <h2>Material settings</h2>
+      <h2 id="material-title">Material settings</h2>
       <button class="banner-close" onclick="closeMaterialModal()" title="Close">&times;</button>
     </div>
     <div class="mat-modal-grid">
-      <div style="text-align:center">
-        <div class="spool-drum" id="mat-preview-drum" style="margin:0 auto 10px;width:62px;height:80px"></div>
+      <div class="material-preview-panel">
+        <div class="spool-drum" id="mat-preview-drum"></div>
         <div style="font-weight:700" id="mat-preview-type">PETG</div>
         <div class="metric-sub" id="mat-preview-hex">#28302A</div>
-        <div style="display:flex;gap:8px;justify-content:center;margin-top:12px">
+        <div class="material-feed-actions">
           <button onclick="feedFilament('feed')">Feed</button>
           <button onclick="feedFilament('retract')">Retract</button>
         </div>
@@ -2223,8 +2296,10 @@ input[type="checkbox"] { accent-color:var(--accent); }
             <div class="select-menu" id="mat-type-menu"></div>
           </div>
         </div>
-        <div class="metric-sub">Color</div>
-        <div class="swatch-grid" id="mat-swatches"></div>
+        <div class="field material-color-field">
+          <label>Color</label>
+          <div class="swatch-grid" id="mat-swatches"></div>
+        </div>
       </div>
     </div>
     <div class="modal-actions" style="justify-content:flex-end">
@@ -2297,10 +2372,20 @@ input[type="checkbox"] { accent-color:var(--accent); }
   </div>
 </div>
 <div id="account-modal" class="modal-backdrop" onclick="if(event.target===this)closeAccountModal()">
-  <div class="modal">
-    <h2>Anycubic Cloud Account</h2>
+  <div class="modal account-dialog" role="dialog" aria-modal="true" aria-labelledby="account-title">
+    <div class="modal-head">
+      <h2 id="account-title">Anycubic Cloud Account</h2>
+      <button class="banner-close" onclick="closeAccountModal()" title="Close">&times;</button>
+    </div>
+    <div class="account-profile">
+      <span class="account-avatar" aria-hidden="true"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="8" r="3.5"/><path d="M4 21v-2a8 8 0 0 1 16 0v2"/></svg></span>
+      <div class="account-profile-text"><span id="account-profile-status" class="metric-sub">Not connected</span><strong id="account-profile-email"></strong></div>
+    </div>
     <p>Sign in on the official Anycubic Cloud page. Your password is never sent to this plugin.</p>
-    <p>For stable operation, enable Full access in Plugins → AnySharik → Permissions if you trust this plugin. This bypasses some OrcaSlicer permission checks.</p>
+    <div class="permission-note">
+      <strong>Permissions</strong>
+      <p>For stable operation, enable Full access in Plugins → AnySharik → Permissions if you trust this plugin. This bypasses some OrcaSlicer permission checks.</p>
+    </div>
     <div class="modal-actions">
       <button class="danger" onclick="logoutAccount()">Disconnect</button>
       <div class="modal-right">
@@ -2314,6 +2399,7 @@ input[type="checkbox"] { accent-color:var(--accent); }
 <script>
 const q = id => document.getElementById(id);
 const ru = {
+  "Permissions":"Разрешения","Search by name":"Поиск по названию",
   "Preparing file…":"Подготовка файла…","Upload G-code":"Загрузить G-code","Uploading file…":"Загрузка файла…","File uploaded to Anycubic Cloud.":"Файл загружен в Anycubic Cloud.",
   "Choose a non-empty G-code file up to 128 MiB":"Выберите непустой G-code размером до 128 МиБ",
   "Cloud upload failed. Refresh the file list before retrying.":"Не удалось загрузить файл. Обновите список перед повторной попыткой.",
@@ -2412,7 +2498,7 @@ function translateLabels() {
   const walk = document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT);
   while (walk.nextNode()) {
     const node = walk.currentNode, label = node.data.trim();
-    if (!label || !Object.hasOwn(labels,label) || node.parentElement.closest("script,.printer-name,.printer-model,#printer-title,#job-file,#info-name,#auth-label,#move-title,#history-list,#history-count,#history-printer,#history-state-filter,#history-format,#history-sort,#history-storage-value,#history-notice")) continue;
+    if (!label || !Object.hasOwn(labels,label) || node.parentElement.closest("script,.printer-name,.printer-model,#printer-title,#job-file,#info-name,#auth-label,#account-profile-email,#move-title,#history-list,#history-count,#history-printer,#history-state-filter,#history-format,#history-sort,#history-storage-value,#history-notice")) continue;
     if (russian) originalLabels.set(node, label);
     const original = originalLabels.get(node);
     const translated = !russian && ru[original] === label ? original : labels[label];
@@ -2848,6 +2934,8 @@ function selectPrinter(id) {
 }
 
 function openAccountModal() {
+  q("account-profile-status").textContent = t(app.auth ? "Connected" : "Not connected");
+  q("account-profile-email").textContent = app.auth ? app.email || "Anycubic Cloud" : "Anycubic Cloud";
   q("account-modal").classList.add("open");
 }
 

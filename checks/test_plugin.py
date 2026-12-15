@@ -929,6 +929,17 @@ class PluginTests(unittest.TestCase):
         self.assertNotIn("dashboard.style.transform", ui)
         self.assertIn("grid-template-columns:minmax(0,1fr)", ui)
 
+    def test_host_defaults_do_not_override_plugin_controls(self):
+        ui = p.CloudPage().get_ui()
+        self.assertIn('body button {', ui)
+        self.assertIn('html body {', ui)
+        self.assertIn('body button:hover:not(:disabled)', ui)
+        self.assertIn(':root[data-orca-theme="dark"]', ui)
+        self.assertIn(':root[data-orca-theme="light"]', ui)
+        self.assertIn('class="modal wide material-dialog"', ui)
+        self.assertIn('id="account-profile-email"', ui)
+        self.assertIn('class="permission-note"', ui)
+
     def test_shared_design_tokens_and_accessible_states(self):
         ui = p.CloudPage().get_ui()
         for token in ("--surface-elevated", "--border-strong", "--radius-lg",
