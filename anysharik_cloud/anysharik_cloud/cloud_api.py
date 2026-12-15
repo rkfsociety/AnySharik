@@ -217,13 +217,45 @@ class CloudApi:
                 or status.get("project")):
             raise CloudError("Printer must be online and idle to start a print")
 
-    def _recent_prints(self, printer_id):
-        response = self.request("GET", "/work/project/getProjects", query={"page": 1, "limit": 20})
+    def _print_projects(self, page=1):
+        if type(page) is not int or not 1 <= page <= 10000:
+            raise CloudError("Invalid history page")
+        response = self.request("GET", "/work/project/getProjects", query={"page": page, "limit": 20})
         jobs = response.get("data")
         if not isinstance(jobs, list):
             raise CloudError("Cloud returned an invalid print history")
-        return [job for job in jobs if isinstance(job, dict)
+        return jobs
+
+    def _recent_prints(self, printer_id):
+        return [job for job in self._print_projects() if isinstance(job, dict)
                 and str(job.get("printer_id")) == str(printer_id)]
+
+    def print_history(self, page=1):
+        jobs = self._print_projects(page)
+        entries = []
+        for job in jobs[:20]:
+            if not isinstance(job, dict):
+                continue
+            try:
+                status = int(job.get("print_status"))
+            except (TypeError, ValueError, OverflowError):
+                status = -1
+            if status in PRINT_ACTIVE_STATES:
+                label = "Paused" if str(job.get("pause")).lower() in ("1", "true") else "Printing"
+            else:
+                label = {2: "Completed", 3: "Stopped"}.get(status, "Unknown")
+            # Whitelist the fields the page needs; never send signed URLs or
+            # arbitrary cloud metadata to the WebView.
+            def field(key, limit):
+                value = job.get(key)
+                return str(value)[:limit] if isinstance(value, (str, int, float)) else ""
+            entries.append({
+                "name": field("gcode_name", 512) or field("name", 512),
+                "printer_id": field("printer_id", 64),
+                "created": field("create_time", 64),
+                "state": label,
+            })
+        return {"page": page, "entries": entries, "has_more": len(jobs) >= 20 and page < 10000}
 
     def _wait_for_print(self, printer_id, filename, previous_ids=()):
         expected_name = _job_name(filename)

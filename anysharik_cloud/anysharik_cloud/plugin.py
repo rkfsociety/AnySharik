@@ -7,7 +7,7 @@
 # name = "AnySharik"
 # description = "Anycubic Cloud printer control, printing and telemetry"
 # author = "AnySharik"
-# version = "0.3.53"
+# version = "0.3.54"
 # ///
 from __future__ import annotations
 
@@ -248,8 +248,10 @@ class CloudPage(orca.pages.PagesPluginCapabilityBase):
                 return
             if unique:
                 agent._pending.add(key)
-            worker = agent._poll_worker if key == "poll_status" else agent._ui_worker
+            worker = agent._poll_worker if key in ("poll_status", "history") else agent._ui_worker
             request = dict(data)
+            if action == "history":
+                request["_history_token"] = load_state().get("token", "")
             if action == "axis":
                 request["expires"] = time.monotonic() + 10
             worker.submit(self._dispatch, agent, request, action, key, data.get("device_id", agent.selected))
@@ -258,7 +260,7 @@ class CloudPage(orca.pages.PagesPluginCapabilityBase):
         try:
             if agent is not _agent or agent._closed.is_set():
                 return
-            if action not in ("login", "load", "refresh", "logout", "select", "poll_status"):
+            if action not in ("login", "load", "refresh", "logout", "select", "poll_status", "history"):
                 if target != agent.selected:
                     raise CloudError("Printer changed. Please retry.")
             self._handle(agent, data, action, target)
@@ -286,6 +288,8 @@ class CloudPage(orca.pages.PagesPluginCapabilityBase):
             agent.refresh_page(self)
         elif action == "poll_status":
             agent.poll_status_for_page(self, periodic=True)
+        elif action == "history":
+            agent.load_print_history(self, data.get("page"), data.get("request_id"), data.get("_history_token"))
         elif action == "select":
             agent._stop_camera_sessions()
             pid = int(data.get("id") or 0)
@@ -388,7 +392,7 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
         return "AnySharik printer agent"
 
     def get_agent_info(self):
-        return orca.printer_agent.AgentInfo(AGENT_ID, "AnySharik", "0.3.53", "Anycubic Cloud")
+        return orca.printer_agent.AgentInfo(AGENT_ID, "AnySharik", "0.3.54", "Anycubic Cloud")
 
     def _post(self, page, payload):
         if not self._closed.is_set() and page is not None:
@@ -753,6 +757,29 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
 
         if selected_id == self.selected and token == load_state().get("token", ""):
             self._post(page, payload)
+
+    def load_print_history(self, page, number, request_id, token):
+        if type(request_id) is not int or not 0 <= request_id <= 2**53 - 1:
+            return
+        if self._closed.is_set() or not token or token != load_state().get("token"):
+            return
+        try:
+            history = CloudApi(token).print_history(number)
+            for entry in history["entries"]:
+                printer_id = entry["printer_id"]
+                printer = next((p for p in self.printers if str(p.get("id")) == printer_id), None)
+                if printer:
+                    entry["printer"] = str(printer.get("name") or "")[:256]
+                if entry["name"]:
+                    entry["name"] = _normalize_status({"project": {"name": entry["name"]}})["file"]
+            if not self._closed.is_set() and token == load_state().get("token"):
+                self._post(page, {"history": history, "history_request": request_id})
+        except CloudError as exc:
+            if self._closed.is_set() or token != load_state().get("token"):
+                return
+            self._post(page, {"history_request": request_id, "history_error": "Unable to load print history"})
+            if isinstance(exc, AuthError):
+                self._handle_failure(page, token, exc)
 
     def _transport(self, raw):
         live = self._last_mqtt is not None and time.monotonic() - self._last_mqtt < 15

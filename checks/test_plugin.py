@@ -554,6 +554,43 @@ class PluginTests(unittest.TestCase):
         self.assertEqual(snapshot["parameter"]["curr_nozzle_temp"], 215)
         self.assertEqual(self.page.post_message.call_args.args[0]["status"]["state"], "Preparing")
 
+    def test_history_pagination_and_safe_projection(self):
+        client = api.CloudApi()
+        job = {"id": 5, "printer_id": 1, "gcode_name": "model.gcode", "print_status": 2,
+               "create_time": 1760000000, "private_url": "https://example.invalid/secret"}
+        client.request = Mock(return_value={"data": [job] * 19 + [None]})
+        history = client.print_history(2)
+        client.request.assert_called_once_with("GET", "/work/project/getProjects", query={"page": 2, "limit": 20})
+        self.assertTrue(history["has_more"])
+        self.assertEqual(len(history["entries"]), 19)
+        self.assertEqual(history["entries"][0], {"name": "model.gcode", "printer_id": "1",
+                         "created": "1760000000", "state": "Completed"})
+        client.request.return_value = {"data": [dict(job, print_status=3), dict(job, print_status=1, pause=1),
+                                               dict(job, print_status="invalid")]}
+        history = client.print_history(3)
+        self.assertFalse(history["has_more"])
+        self.assertEqual([x["state"] for x in history["entries"]], ["Stopped", "Paused", "Unknown"])
+        with self.assertRaises(p.CloudError):
+            client.print_history(0)
+
+    def test_history_does_not_leak_across_accounts(self):
+        agent = self.agent
+        self.api.print_history.side_effect = lambda _: self.state.update(token="new") or {"entries": []}
+        agent.load_print_history(self.page, 1, 1, "test")
+        self.page.post_message.assert_not_called()
+        agent.load_print_history(self.page, 1, 2, "test")
+        self.api.print_history.assert_called_once_with(1)
+
+    def test_history_resolves_printer_and_cleans_generated_name(self):
+        self.agent.printers = [{"id": 1, "name": "Kobra S1"}]
+        self.api.print_history.return_value = {"page": 1, "has_more": False, "entries": [
+            {"name": "model-job-abcd1234.gcode", "printer_id": "1", "created": "", "state": "Completed"}]}
+        self.agent.load_print_history(self.page, 1, 42, "test")
+        message = self.page.post_message.call_args.args[0]
+        self.assertEqual(message["history_request"], 42)
+        self.assertEqual(message["history"]["entries"][0]["printer"], "Kobra S1")
+        self.assertEqual(message["history"]["entries"][0]["name"], "model")
+
     def test_api_code_zero_is_a_cloud_error(self):
         response = io.BytesIO(json.dumps({"code": 0, "msg": "No slicer found"}).encode())
         with patch.object(api.urllib.request, "urlopen", return_value=response):

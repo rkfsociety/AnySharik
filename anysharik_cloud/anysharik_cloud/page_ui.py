@@ -1555,6 +1555,16 @@ button.danger.armed {
   .job-body:has(.ready) .job-meta {gap:12px}
   .job-body:has(.ready) .ring-wrap, .job-body .ready .ring {width:clamp(180px,8vw,240px);height:auto;aspect-ratio:1}
 }
+.history-toolbar { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-bottom:12px; }
+.history-toolbar .history-page { margin-inline:auto; color:var(--muted); }
+.history-list { display:grid; gap:6px; min-height:80px; }
+.history-entry { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:4px 12px; padding:10px; border:1px solid var(--border); border-radius:8px; background:var(--surface); }
+.history-name { overflow-wrap:anywhere; font-weight:600; }
+.history-meta { grid-column:1/-1; display:flex; flex-wrap:wrap; gap:4px 14px; color:var(--muted); font-size:12px; overflow-wrap:anywhere; }
+.history-state { align-self:start; font-size:12px; color:var(--muted); }
+.history-state.completed { color:var(--ok); }
+.history-state.stopped { color:var(--danger); }
+.history-state.printing,.history-state.paused { color:var(--accent); }
 </style>
 </head>
 <body>
@@ -1652,6 +1662,7 @@ button.danger.armed {
     <div class="dashboard-tools">
       <div><b id="connection">Telemetry idle</b><span id="connection-note"></span>
         <span class="diagnostics" hidden><button type="button" aria-label="MQTT" aria-describedby="mqtt-detail">i</button><span id="mqtt-detail" role="tooltip"></span></span></div>
+      <button id="history-button" onclick="openHistoryModal()" disabled>Print history</button>
       <button id="language" onclick="switchLanguage()">RU</button>
     </div>
     <div class="grid">
@@ -1872,6 +1883,23 @@ button.danger.armed {
   </main>
 </div>
 
+<div id="history-modal" class="modal-backdrop" onclick="if(event.target===this)closeHistoryModal()">
+  <div class="modal wide" role="dialog" aria-modal="true" aria-labelledby="history-title">
+    <div class="modal-head">
+      <h2 id="history-title">Print history</h2>
+      <button class="banner-close" onclick="closeHistoryModal()" title="Close">&times;</button>
+    </div>
+    <p>Print jobs in your Anycubic Cloud account.</p>
+    <div class="history-toolbar">
+      <button id="history-refresh" onclick="requestHistory(app.history.page)">Refresh</button>
+      <span class="history-page"><span>Page</span> <b id="history-page">1</b></span>
+      <button id="history-prev" onclick="requestHistory(app.history.page-1)">Previous</button>
+      <button id="history-next" onclick="requestHistory(app.history.page+1)">Next</button>
+    </div>
+    <div id="history-list" class="history-list" aria-live="polite"></div>
+  </div>
+</div>
+
 <div id="details-modal" class="modal-backdrop" onclick="if(event.target===this)closeDetailsModal()">
   <div class="modal wide">
     <div class="modal-head">
@@ -2043,6 +2071,11 @@ button.danger.armed {
 <script>
 const q = id => document.getElementById(id);
 const ru = {
+  "Print history":"История печати","Print jobs in your Anycubic Cloud account.":"Задания печати вашего аккаунта Anycubic Cloud.",
+  "Refresh":"Обновить","Page":"Страница","Previous":"Назад","Next":"Далее",
+  "Loading print history…":"Загрузка истории печати…","No print jobs on this page.":"На этой странице нет заданий.",
+  "Unable to load print history":"Не удалось загрузить историю печати","Unknown":"Неизвестно",
+  "Unknown file":"Неизвестный файл","Unknown printer":"Неизвестный принтер",
   "Preparing":"Подготовка","Stopped":"Остановлено","Active job":"Активное задание",
   "Raise bed":"Поднять стол","Lower bed":"Опустить стол",
   "Max 320°C":"До 320°C","Max 120°C":"До 120°C","Waiting for Anycubic sign-in...":"Ожидание входа…",
@@ -2113,7 +2146,7 @@ function translateLabels() {
   const walk = document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT);
   while (walk.nextNode()) {
     const node = walk.currentNode, label = node.data.trim();
-    if (!label || !Object.hasOwn(labels,label) || node.parentElement.closest("script,.printer-name,.printer-model,#printer-title,#job-file,#info-name,#auth-label,#move-title")) continue;
+    if (!label || !Object.hasOwn(labels,label) || node.parentElement.closest("script,.printer-name,.printer-model,#printer-title,#job-file,#info-name,#auth-label,#move-title,#history-list")) continue;
     if (russian) originalLabels.set(node, label);
     const original = originalLabels.get(node);
     const translated = !russian && ru[original] === label ? original : labels[label];
@@ -2135,6 +2168,7 @@ function switchLanguage() {
   plotTemperatures();
   updateMotion();
   showTransport();
+  if (q("history-modal").classList.contains("open")) renderHistory();
 }
 const MATERIAL_TYPES = ["PLA", "PLA+", "PLA Silk", "PETG", "ABS", "ASA", "TPU", "PA", "PC", "Empty"];
 const SWATCHES = ["#28302A","#F2F4F7","#EEDEC9","#B6BCC4","#858A94","#D91E18","#DF4C73","#F493A7","#F36D21","#F2B705","#784B32","#5BA64B","#1E54A8","#42BCE6"];
@@ -2156,12 +2190,76 @@ const app = {
   drying: { on: false, cur: null, target: 55, hours: 8, preset: "PETG" },
   targets: { nozzle: 0, bed: 0, chamber: 0, fan_model: 0, fan_aux: 0, fan_exhaust: 0 },
   lastStatus: null,
+  history: { request: 0, page: 1, entries: [], loading: false, error: false, hasMore: false },
   editingInline: false,
 };
 
 function esc(v) {
   return String(v).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 }
+
+function openHistoryModal() {
+  if (!app.auth) return;
+  q("history-modal").classList.add("open");
+  requestHistory(1);
+}
+function closeHistoryModal() {
+  q("history-modal").classList.remove("open");
+  const request = app.history.request + 1;
+  app.history = { request, page: 1, entries: [], loading: false, error: false, hasMore: false };
+  renderHistory();
+}
+function requestHistory(page) {
+  if (!app.auth || !Number.isInteger(page) || page < 1 || page > 10000) return;
+  app.history = {request:app.history.request+1, page, entries:[], loading:true, error:false, hasMore:false};
+  renderHistory();
+  orca.postMessage({action:"history", page, request_id:app.history.request});
+}
+function historyDate(value) {
+  const raw = String(value || "");
+  if (!/^\d{10}(?:\d{3})?$/.test(raw)) return raw;
+  const date = new Date(Number(raw)*(raw.length===10 ? 1000 : 1));
+  return Number.isNaN(date.getTime()) ? raw : date.toLocaleString(russian ? "ru-RU" : "en");
+}
+function renderHistory() {
+  const h = app.history;
+  q("history-page").textContent = h.page;
+  q("history-refresh").disabled = h.loading;
+  q("history-prev").disabled = h.loading || h.page <= 1;
+  q("history-next").disabled = h.loading || !h.hasMore;
+  const list = q("history-list");
+  list.replaceChildren();
+  if (h.loading || h.error || !h.entries.length) {
+    const empty = document.createElement("div");
+    empty.className = "empty-box";
+    empty.textContent = t(h.loading ? "Loading print history…" : h.error ? "Unable to load print history" : "No print jobs on this page.");
+    list.append(empty);
+    return;
+  }
+  for (const entry of h.entries) {
+    const row = document.createElement("div");
+    row.className = "history-entry";
+    const name = document.createElement("div");
+    name.className = "history-name";
+    name.textContent = entry.name || t("Unknown file");
+    const state = document.createElement("span");
+    const status = ["Completed","Stopped","Printing","Paused"].includes(entry.state) ? entry.state : "Unknown";
+    state.className = "history-state " + status.toLowerCase();
+    state.textContent = t(status);
+    const meta = document.createElement("div");
+    meta.className = "history-meta";
+    const printer = document.createElement("span");
+    printer.textContent = entry.printer || (entry.printer_id ? t("Printer") + " #" + entry.printer_id : t("Unknown printer"));
+    const date = document.createElement("span");
+    date.textContent = historyDate(entry.created);
+    meta.append(printer,date);
+    row.append(name,state,meta);
+    list.append(row);
+  }
+}
+document.addEventListener("keydown", event => {
+  if (event.key === "Escape" && q("history-modal").classList.contains("open")) closeHistoryModal();
+});
 
 function showBanner(text, kind) {
   const el = q("banner");
@@ -2709,6 +2807,7 @@ function renderAuth() {
   const dot = q("auth-dot");
   dot.className = "dot " + (app.auth ? "online" : "offline");
   q("auth-label").textContent = app.auth ? (app.email || "Connected") : "Not connected";
+  q("history-button").disabled = !app.auth;
 }
 
 function printerArt(model) {
@@ -3092,9 +3191,21 @@ function resetDevice() {
 orca.onMessage(d => {
   if (!d || typeof d !== "object") return;
   if (d.device_id && Number(d.device_id) !== Number(app.selected)) return;
+  if (d.history_request !== undefined) {
+    if (!app.auth || d.history_request !== app.history.request || !q("history-modal").classList.contains("open")) return;
+    app.history.loading = false;
+    app.history.error = !!d.history_error;
+    if (d.history) {
+      app.history.entries = Array.isArray(d.history.entries) ? d.history.entries : [];
+      app.history.hasMore = !!d.history.has_more;
+    }
+    renderHistory();
+    return;
+  }
   if (window.__anysharikAuthGate) window.__anysharikAuthGate(d);
   if (d.camera_credentials) startCamera(d.camera_credentials, d.device_id);
   if (d.camera_answer) finishCamera(d.camera_answer);
+  if (d.auth === false || (d.email !== undefined && app.email !== (d.email || ""))) closeHistoryModal();
   if (d.auth !== undefined) app.auth = !!d.auth;
   if (d.email !== undefined) app.email = d.email || "";
   const changed = d.selected !== undefined && Number(d.selected) !== app.selected;
