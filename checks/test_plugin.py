@@ -807,6 +807,50 @@ class PluginTests(unittest.TestCase):
         self.assertTrue(self.page.post_message.call_args.args[0]["file_print_ok"])
         self.assertFalse(agent._sending_printers)
 
+    def test_cloud_print_options_pass_through_existing_order_builder(self):
+        agent = self.agent
+        agent.printers = [{"id":1,"model":"Anycubic Kobra S1"}]
+        self.api.cloud_files.side_effect = lambda _: {"page":2,"entries":[
+            {"name":"cube.gcode","_file_id":42,"details":{"material":"PETG"}}],"has_more":False}
+        agent.load_print_history(self.page,2,35,"test",collection="files")
+        def start(printer, file_id, name, prepare, current):
+            status = {"id":1,"model":"Anycubic Kobra S1",
+                      "external_shelves":{"type":"PETG","color":[10,20,30]}}
+            for _ in range(2):
+                settings, ams = prepare(status)
+                self.assertEqual(settings, {"ai_detect":0,"camera_timelapse":1,
+                                 "auto_leveling":1,"flow_calibration":0})
+                self.assertIsNone(ams)
+            status["external_shelves"]["type"] = "PLA"
+            with self.assertRaisesRegex(p.CloudError,"material does not match"):
+                prepare(status)
+        self.api.start_cloud_file.side_effect = start
+        agent.print_listed_file(self.page,35,0,"test",1,-1,True,
+            {"bed_leveling":True,"flow_calibration":False,"timelapse":True})
+        self.api.start_cloud_file.assert_called_once()
+        self.assertTrue(self.page.post_message.call_args.args[0]["file_print_ok"])
+
+    def test_cloud_print_rejects_untrusted_options(self):
+        agent = self.agent
+        agent.printers = [{"id":1,"model":"Anycubic Kobra S1"}]
+        self.api.cloud_files.return_value = {"page":2,"entries":[
+            {"name":"cube.gcode","_file_id":42}],"has_more":False}
+        agent.load_print_history(self.page,2,35,"test",collection="files")
+        for options in ([], {"bed_leveling":1}, {"timelapse":"false"}, {"ai_detect":True}):
+            agent.print_listed_file(self.page,35,0,"test",1,-1,True,options)
+            self.assertFalse(self.page.post_message.call_args.args[0]["file_print_ok"])
+        self.api.start_cloud_file.assert_not_called()
+        self.assertFalse(agent._sending_printers)
+        self.assertIn(0, agent._file_snapshot[4])
+
+    def test_cloud_print_form_keeps_state_and_requires_reconfirmation(self):
+        html = p.CloudPage().get_ui()
+        self.assertIn("newCloudPrintForm(index)",html)
+        self.assertIn("app.filePrint !== form",html)
+        self.assertIn("form.options[key]=toggle.checked;form.confirmed=false",html)
+        self.assertIn("source.onchange = ()=>{form.slot=source.value;form.confirmed=false",html)
+        self.assertIn("confirmed:true,options",html)
+
     def test_cloud_print_requires_confirmation_and_rechecks_account(self):
         agent = self.agent
         agent.printers = [{"id":1,"model":"Anycubic Kobra S1"}]

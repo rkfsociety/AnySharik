@@ -1719,6 +1719,9 @@ button.danger.armed:hover:not(:disabled) {
   padding: 8px 10px;
 }
 .history-print-confirm input { flex:none; }
+.history-print-options { flex-basis:100%; display:grid; gap:5px; padding:8px 10px; border:1px solid var(--border); border-radius:var(--radius-sm); }
+.history-print-options label { display:flex; align-items:center; gap:6px; font-size:12px; font-weight:400; color:var(--fg); }
+.history-print-options input { flex:none; }
 .history-file-actions select { max-width:100%; min-width:0; }
 .history-storage { flex:none; margin-bottom:12px;
   padding: 14px 16px; border:1px solid var(--border);
@@ -2536,6 +2539,12 @@ body .history-filters input:focus,body .history-filters select:focus { outline:2
 <script>
 const q = id => document.getElementById(id);
 const ru = {
+  "Cloud print options":"Параметры печати",
+  "Bed leveling before print":"Калибровка стола",
+  "Flow calibration before print":"Калибровка потока",
+  "Record timelapse":"Запись таймлапса",
+  "Refresh material sources":"Обновить материалы",
+  "Invalid cloud print options.":"Некорректные параметры облачной печати.",
   "Upload G-code / sliced 3MF":"Загрузить G-code / нарезанный 3MF",
   "Choose a non-empty G-code or sliced G-code.3MF file up to 128 MiB":"Выберите непустой G-code или нарезанный G-code.3MF до 128 МиБ",
   "Choose a sliced 3MF containing exactly one G-code plate":"Выберите нарезанный 3MF с одной пластиной G-code",
@@ -2909,6 +2918,10 @@ async function sendCloudUploadBlock(offset) {
   }
 }
 let cloudSourceSelection = 0, cloudSourceReceiver = null;
+function newCloudPrintForm(index) {
+  return {index,pending:false,printer:"",slot:"",sources:[],sourceState:"",confirmed:false,
+          options:{bed_leveling:false,flow_calibration:false,timelapse:false}};
+}
 function appendCloudPrintControls(actions, entry, index) {
   if (!entry.can_print) return;
   const button = (label,fn) => {
@@ -2916,71 +2929,102 @@ function appendCloudPrintControls(actions, entry, index) {
     b.type = "button";
     b.textContent = t(label);
     b.disabled = collectionBusy();
-    if (label !== "Cancel") b.className = "primary";
+    if (label !== "Cancel" && label !== "Refresh material sources") b.className = "primary";
     b.onclick = fn;
     actions.append(b);
+    return b;
   };
   if (app.filePrint.index !== index) {
-    button("Print from cloud",()=>{app.filePrint.index=index;app.fileDelete.index=null;app.fileDelete.notice="";renderHistory();});
+    button("Print from cloud",()=>{
+      app.filePrint=newCloudPrintForm(index);app.fileDelete.index=null;app.fileDelete.notice="";renderHistory();
+    });
     return;
   }
+  const form = app.filePrint;
   const printer = document.createElement("select"), source = document.createElement("select");
   printer.add(new Option(t("Select printer"),""));
   for (const p of app.printers.filter(p=>p.online && p.model === "Anycubic Kobra S1"))
     printer.add(new Option(p.name || p.model,String(p.id)));
-  source.add(new Option(t("Select material source"),""));
+  printer.value = form.printer;
+  if (printer.value !== form.printer) {
+    form.printer="";form.slot="";form.sources=[];form.sourceState="";form.confirmed=false;
+  }
   printer.disabled = collectionBusy();
-  source.disabled = true;
+  source.add(new Option(t("Select material source"),""));
+  const material = String(entry.details?.material || "").trim().toUpperCase();
+  for (const tray of form.sources) {
+    const actual = String(tray.material || "").trim();
+    if (material && actual && material !== actual.toUpperCase()) continue;
+    const label = (tray.slot === -1 ? t("External spool") : "ACE "+(tray.slot+1))
+      + " · " + (actual || t("Material unknown"));
+    source.add(new Option(label,String(tray.slot)));
+  }
+  source.value = form.slot;
+  if (source.value !== form.slot) {form.slot="";form.confirmed=false;}
+  if (!form.slot && source.options.length === 2) {
+    source.selectedIndex=1;form.slot=source.value;form.confirmed=false;
+  }
+  source.disabled = collectionBusy() || source.options.length <= 1 || form.sourceState === "Checking material sources…";
   const sourceNotice = document.createElement("span");
   sourceNotice.className = "history-meta";
-  printer.onchange = () => {
+  sourceNotice.textContent = t(form.sourceState || (form.printer && source.options.length <= 1 ? "No compatible material source" : ""));
+  function refreshSources() {
+    if (collectionBusy()) return;
     const selection = ++cloudSourceSelection, request = app.history.request;
-    source.replaceChildren(new Option(t("Select material source"),""));
-    source.disabled = true;
-    check.checked = false;
-    sourceNotice.textContent = "";
-    if (!printer.value) return;
-    sourceNotice.textContent = t("Checking material sources…");
+    form.printer = printer.value;
+    form.sources=[];form.slot="";form.confirmed=false;
+    form.sourceState = form.printer ? "Checking material sources…" : "";
+    if (!form.printer) {renderHistory();return;}
     cloudSourceReceiver = d => {
-      if (!source.isConnected || d.sources_request !== request || d.sources_selection !== selection ||
-          Number(printer.value) !== d.sources_printer || app.history.request !== request) return;
-      if (d.sources_error) {
-        sourceNotice.textContent = t(d.sources_error);
-        return;
-      }
-      const material = String(entry.details?.material || "").trim().toUpperCase();
-      for (const tray of Array.isArray(d.sources) ? d.sources : []) {
-        const actual = String(tray.material || "").trim();
-        if (material && actual && material !== actual.toUpperCase()) continue;
-        const label = (tray.slot === -1 ? t("External spool") : "ACE "+(tray.slot+1))
-          + " · " + (actual || t("Material unknown"));
-        source.add(new Option(label,String(tray.slot)));
-      }
-      source.disabled = source.options.length <= 1;
-      sourceNotice.textContent = source.disabled ? t("No compatible material source") : "";
-      if (source.options.length === 2) source.selectedIndex = 1;
+      if (app.filePrint !== form || form.index !== index || d.sources_request !== request ||
+          d.sources_selection !== selection || selection !== cloudSourceSelection ||
+          Number(form.printer) !== d.sources_printer || app.history.request !== request) return;
+      form.sources = !d.sources_error && Array.isArray(d.sources) ? d.sources : [];
+      form.sourceState = d.sources_error || "";
+      form.slot="";form.confirmed=false;
+      renderHistory();
     };
-    orca.postMessage({action:"print_sources",request_id:request,selection_id:selection,printer_id:Number(printer.value)});
-  };
+    renderHistory();
+    orca.postMessage({action:"print_sources",request_id:request,selection_id:selection,printer_id:Number(form.printer)});
+  }
+  printer.onchange = refreshSources;
+  const opts = document.createElement("div"), heading = document.createElement("span");
+  opts.className = "history-print-options";
+  heading.textContent = t("Cloud print options");
+  opts.append(heading);
   const label = document.createElement("label"), check = document.createElement("input");
   label.className = "history-print-confirm";
   check.type = "checkbox";
-  check.disabled = collectionBusy();
+  check.checked = form.confirmed;
+  check.disabled = collectionBusy() || source.disabled || !source.value;
   label.append(check,document.createTextNode(t("Confirm that this single-material G-code matches the selected Kobra S1, nozzle and loaded filament, and the bed is clear.")));
-  actions.append(printer,source,sourceNotice,label);
-  button(app.filePrint.pending ? "Starting cloud print…" : "Confirm print",()=>{
-    if (!app.auth || collectionBusy() || !printer.value || source.disabled || source.value === "" || !check.checked) {
-      app.fileDelete.notice = "Confirm that this single-material G-code matches the selected Kobra S1, nozzle and loaded filament, and the bed is clear.";
-      q("history-notice").textContent = t(app.fileDelete.notice);
-      return;
-    }
-    app.filePrint.pending = true;
+  actions.append(printer,source,sourceNotice);
+  const refresh = button("Refresh material sources",refreshSources);
+  refresh.disabled = collectionBusy() || !form.printer || form.sourceState === "Checking material sources…";
+  actions.append(opts,label);
+  const submit = button(app.filePrint.pending ? "Starting cloud print…" : "Confirm print",()=>{
+    if (!app.auth || collectionBusy() || !form.printer || source.disabled || !form.slot || !form.confirmed) return;
+    form.pending = true;
     app.fileDelete.notice = "Starting cloud print…";
-    const printer_id = Number(printer.value), slot = Number(source.value);
+    const printer_id = Number(form.printer), slot = Number(form.slot), options = {...form.options};
     renderHistory();
-    orca.postMessage({action:"print_file",request_id:app.history.request,index,printer_id,slot,confirmed:true});
+    orca.postMessage({action:"print_file",request_id:app.history.request,index,printer_id,slot,confirmed:true,options});
   });
-  button("Cancel",()=>{app.filePrint.index=null;renderHistory();});
+  function syncConfirm() {
+    check.disabled = collectionBusy() || source.disabled || !form.slot;
+    check.checked = form.confirmed;
+    submit.disabled = collectionBusy() || !form.printer || source.disabled || !form.slot || !form.confirmed;
+  }
+  source.onchange = ()=>{form.slot=source.value;form.confirmed=false;syncConfirm();};
+  check.onchange = ()=>{form.confirmed=check.checked;syncConfirm();};
+  for (const [key,title] of [["bed_leveling","Bed leveling before print"],["flow_calibration","Flow calibration before print"],["timelapse","Record timelapse"]]) {
+    const option = document.createElement("label"), toggle = document.createElement("input");
+    toggle.type="checkbox";toggle.checked=form.options[key];toggle.disabled=collectionBusy();
+    toggle.onchange=()=>{form.options[key]=toggle.checked;form.confirmed=false;syncConfirm();};
+    option.append(toggle,document.createTextNode(t(title)));opts.append(option);
+  }
+  syncConfirm();
+  button("Cancel",()=>{app.filePrint={index:null,pending:false};renderHistory();});
 }
 function appendFileActions(cell, entry, index) {
   if (!entry.can_delete) return;

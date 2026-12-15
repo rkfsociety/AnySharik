@@ -7,7 +7,7 @@
 # name = "AnySharik"
 # description = "Anycubic Cloud printer control, printing and telemetry. Full access in plugin Permissions recommended for stable operation."
 # author = "AnySharik"
-# version = "0.3.69"
+# version = "0.3.70"
 # ///
 from __future__ import annotations
 
@@ -312,7 +312,8 @@ class CloudPage(orca.pages.PagesPluginCapabilityBase):
                                       data.get("printer_id"), data.get("_history_token"))
         elif action == "print_file":
             agent.print_listed_file(self, data.get("request_id"), data.get("index"), data.get("_history_token"),
-                                    data.get("printer_id"), data.get("slot"), data.get("confirmed") is True)
+                                    data.get("printer_id"), data.get("slot"), data.get("confirmed") is True,
+                                    data.get("options"))
         elif action == "select":
             agent._stop_camera_sessions()
             pid = int(data.get("id") or 0)
@@ -423,7 +424,7 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
         return "AnySharik printer agent"
 
     def get_agent_info(self):
-        return orca.printer_agent.AgentInfo(AGENT_ID, "AnySharik", "0.3.69", "Anycubic Cloud")
+        return orca.printer_agent.AgentInfo(AGENT_ID, "AnySharik", "0.3.70", "Anycubic Cloud")
 
     def _post(self, page, payload):
         if not self._closed.is_set() and page is not None:
@@ -1101,7 +1102,7 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
         if current():
             self._post(page, payload)
 
-    def print_listed_file(self, page, request_id, index, token, printer_id, slot, confirmed=False):
+    def print_listed_file(self, page, request_id, index, token, printer_id, slot, confirmed=False, options=None):
         if (type(request_id) is not int or type(index) is not int or type(printer_id) is not int
                 or type(slot) is not int or slot not in (-1, 0, 1, 2, 3) or confirmed is not True):
             return
@@ -1111,6 +1112,15 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
         def respond(message, ok=False):
             if not self._closed.is_set() and token == load_state().get("token"):
                 self._post(page, {"file_print_request": request_id, "file_print_ok": ok, "file_print_message": message})
+
+        keys = ("bed_leveling", "flow_calibration", "timelapse")
+        if options is None:
+            options = {}
+        if (not isinstance(options, dict) or any(k not in keys for k in options)
+                or any(type(v) is not bool for v in options.values())):
+            respond("Invalid cloud print options.")
+            return
+        options = dict(options)
 
         with self._lock:
             snapshot = self._file_snapshot
@@ -1155,7 +1165,10 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
                 if material and actual and actual != material:
                     raise CloudError("ACE material does not match the cloud file." if slot >= 0
                                      else "External spool material does not match the cloud file.")
-                params = SimpleNamespace(task_use_ams=slot >= 0, ams_mapping=[slot] if slot >= 0 else [])
+                params = SimpleNamespace(task_use_ams=slot >= 0, ams_mapping=[slot] if slot >= 0 else [],
+                                         task_bed_leveling=options.get("bed_leveling", False),
+                                         task_flow_cali=options.get("flow_calibration", False),
+                                         task_record_timelapse=options.get("timelapse", False))
                 return _build_anycubic_print_options(params, status)
 
             api.start_cloud_file(printer_id, file_id, name, prepare, current)
