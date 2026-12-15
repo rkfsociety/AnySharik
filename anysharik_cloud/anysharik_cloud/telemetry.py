@@ -286,6 +286,22 @@ def _build_orca_version_msg(printer, raw_status=None, seq_id="0") -> dict:
     }
 
 
+# OrcaFilamentLibrary's Generic <material> @System filament_id values.
+# These are filament family IDs, not printer-specific setting_id values.
+# Source: OrcaSlicer/resources/profiles/OrcaFilamentLibrary/filament.
+# Do not guess a brand or collapse unknown/composite materials into PLA.
+_ORCA_GENERIC_FILAMENT_IDS = {
+    "PLA": "OFDSrzZ8", "PETG": "OFYPdQJh", "ABS": "OFY9muEs",
+    "ASA": "OFLPAxz3", "TPU": "OFgbpcy9", "PA": "OFg8ndtj",
+    "PC": "OFLakOUI", "PVA": "OFDvXujf", "HIPS": "OFsFon5l",
+    "PLA-CF": "OFWbdGsC", "PA-CF": "OFQLcbps",
+}
+
+
+def _orca_generic_filament_id(material):
+    return _ORCA_GENERIC_FILAMENT_IDS.get(str(material or "").strip().upper(), "")
+
+
 def _build_orca_push_status(printer, raw_status=None, seq_id="0") -> dict:
     norm = _normalize_status(raw_status) if isinstance(raw_status, dict) else {
         "state": "Idle",
@@ -315,7 +331,7 @@ def _build_orca_push_status(printer, raw_status=None, seq_id="0") -> dict:
         "id": "254",
         "tray_type": "" if ext_empty else ext_type,
         "tray_color": _color_to_orca_rgba((ext or {}).get("color", ""), empty=ext_empty),
-        "tray_info_idx": "",
+        "tray_info_idx": "" if ext_empty else _orca_generic_filament_id(ext_type),
         "nozzle_temp_min": "190",
         "nozzle_temp_max": "260",
         "remain": 0 if ext_empty else 100,
@@ -362,19 +378,23 @@ def _build_orca_push_status(printer, raw_status=None, seq_id="0") -> dict:
                 exist_mask |= 1 << idx
                 if first_loaded is None:
                     first_loaded = idx
-            trays.append({
+            filament_id = "" if s_empty else _orca_generic_filament_id(s_type)
+            tray = {
                 "id": str(idx),
+                "tag_uid": "0000000000000000",
                 "tray_type": "" if s_empty else s_type,
                 "tray_color": _color_to_orca_rgba((slot or {}).get("color", ""), empty=s_empty),
-                "tray_info_idx": "",
-                # An unknown Orca preset must not replace the project's filament.
-                "tray_slot_placeholder": "1",
+                "tray_info_idx": filament_id,
                 "cols": [_color_to_orca_rgba((slot or {}).get("color", ""), empty=s_empty)],
                 "ctype": 1,
                 "nozzle_temp_min": "190",
                 "nozzle_temp_max": "260",
                 "remain": 0 if s_empty else 100,
-            })
+            }
+            # Orca treats presence of the key, even "0", as an unassigned slot.
+            if not filament_id:
+                tray["tray_slot_placeholder"] = "1"
+            trays.append(tray)
         drying = norm.get("drying") if isinstance(norm.get("drying"), dict) else {}
         print_obj["ams"] = {
             "ams": [

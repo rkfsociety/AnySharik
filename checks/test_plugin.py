@@ -328,7 +328,10 @@ class PluginTests(unittest.TestCase):
             self.assertTrue(agent.fetch_filament_info("1",7))
         self.api.status.assert_called_once_with(1)
         msg = json.loads(callback.call_args.args[1])["print"]
-        self.assertEqual(msg["ams"]["ams"][0]["tray"][0]["tray_type"],"PETG")
+        tray = msg["ams"]["ams"][0]["tray"][0]
+        self.assertEqual(tray["tray_type"],"PETG")
+        self.assertEqual(tray["tray_info_idx"],"OFYPdQJh")
+        self.assertNotIn("tray_slot_placeholder",tray)
         callback.reset_mock()
         def changed(pid):
             self.state["token"]="other"
@@ -336,6 +339,32 @@ class PluginTests(unittest.TestCase):
         self.api.status.side_effect=changed
         self.assertFalse(agent.fetch_filament_info("1",7))
         callback.assert_not_called()
+
+    def test_native_ace_sync_resolves_loaded_generic_materials(self):
+        raw={"multi_color_box":[{"slots":[
+            {"type":"PETG","color":[33,39,33]},
+            {"type":"PETG","color":[33,39,33]},
+            {"type":"ABS","color":[255,255,255]},
+            {"type":"PLA","status":4,"color":[255,0,0]}]}],
+            "external_shelves":{"type":"PETG","color":[0,128,160]}}
+        msg=p._build_orca_push_status({"id":1},raw)["print"]
+        ams=msg["ams"]
+        trays=ams["ams"][0]["tray"]
+        self.assertEqual(ams["tray_exist_bits"],"7")
+        self.assertEqual([x["tray_info_idx"] for x in trays],
+                         ["OFYPdQJh","OFYPdQJh","OFY9muEs",""])
+        self.assertEqual([x["tray_color"] for x in trays],
+                         ["212721FF","212721FF","FFFFFFFF","00000000"])
+        self.assertEqual(["tray_slot_placeholder" in x for x in trays],[False,False,False,True])
+        self.assertEqual(msg["vt_tray"]["tray_info_idx"],"OFYPdQJh")
+
+    def test_native_unknown_material_remains_unassigned(self):
+        raw={"multi_color_box":[{"slots":[{"type":"CUSTOM","color":[1,2,3]}]}]}
+        tray=p._build_orca_push_status({"id":1},raw)["print"]["ams"]["ams"][0]["tray"][0]
+        self.assertEqual(tray["tray_type"],"CUSTOM")
+        self.assertEqual(tray["tray_color"],"010203FF")
+        self.assertEqual(tray["tray_info_idx"],"")
+        self.assertIn("tray_slot_placeholder",tray)
 
     def test_native_filament_pull_clears_explicitly_absent_ace(self):
         agent=self.agent
