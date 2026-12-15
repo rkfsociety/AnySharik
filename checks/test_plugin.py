@@ -562,7 +562,7 @@ class PluginTests(unittest.TestCase):
         self.assertIn('id="history-state-filter"', html)
         self.assertIn('Filters apply to the current page.', html)
         self.assertIn('position:sticky; top:0;', html)
-        self.assertIn('height:min(76vh,760px)', html)
+        self.assertIn('min(82vh,840px)', html)
 
     def test_cloud_files_read_only_pagination(self):
         client = api.CloudApi()
@@ -921,14 +921,27 @@ class PluginTests(unittest.TestCase):
         self.assertNotIn('class="camera-history"', ui)
         self.assertNotIn('q("history")', ui)
 
-    def test_dashboard_scales_to_window_without_page_scrolling(self):
+    def test_dashboard_preserves_readable_scale_and_resizes_plot(self):
         ui = p.CloudPage().get_ui()
         self.assertIn("html, body {", ui)
-        self.assertIn("overflow: hidden;", ui)
-        self.assertIn("window.innerHeight/height", ui)
-        self.assertIn('dashboard.style.transform=scale<1?`scale(${scale})`:"";', ui)
-        self.assertIn('new ResizeObserver(fitDashboard).observe(dashboard);', ui)
-        self.assertIn('window.addEventListener("resize",fitDashboard);', ui)
+        self.assertIn("overflow: auto;", ui)
+        self.assertIn('plotObserver.observe(q("plot"));', ui)
+        self.assertNotIn("dashboard.style.transform", ui)
+        self.assertIn("grid-template-columns:minmax(0,1fr)", ui)
+
+    def test_shared_design_tokens_and_accessible_states(self):
+        ui = p.CloudPage().get_ui()
+        for token in ("--surface-elevated", "--border-strong", "--radius-lg",
+                      "--shadow-modal", "--motion-fast", "--accent-text"):
+            self.assertIn(token + ":", ui)
+            self.assertIn("var(" + token + ")", ui)
+        self.assertIn("prefers-reduced-motion: reduce", ui)
+        self.assertIn("select:focus-visible", ui)
+        self.assertIn('id="cloud-upload-button" class="primary"', ui)
+        self.assertIn('q("history-modal").dataset.mode', ui)
+        self.assertIn("appendFileActions(appendFilePreview", ui)
+        self.assertIn("--orca-bg", ui)
+        self.assertIn("--orca-accent", ui)
 
     def test_axis_uses_printer_order_without_project(self):
         client = api.CloudApi()
