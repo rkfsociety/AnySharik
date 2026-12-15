@@ -7,7 +7,7 @@
 # name = "AnySharik"
 # description = "Anycubic Cloud printer control, printing and telemetry"
 # author = "AnySharik"
-# version = "0.3.50"
+# version = "0.3.51"
 # ///
 from __future__ import annotations
 
@@ -370,6 +370,8 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
         self._preview = None
         self._lock = threading.RLock()
         self._pending = set()
+        self._sending_printers = set()
+        self._mqtt_fields = {}
         self._ui_worker = ThreadPoolExecutor(max_workers=1)
         self._poll_worker = ThreadPoolExecutor(max_workers=1)
         self._last_mqtt = None
@@ -380,7 +382,7 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
         return "AnySharik printer agent"
 
     def get_agent_info(self):
-        return orca.printer_agent.AgentInfo(AGENT_ID, "AnySharik", "0.3.50", "Anycubic Cloud")
+        return orca.printer_agent.AgentInfo(AGENT_ID, "AnySharik", "0.3.51", "Anycubic Cloud")
 
     def _cb(self, name, fn):
         self.callbacks[name] = fn
@@ -490,6 +492,7 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
         with self._lock:
             old, self.mqtt = self.mqtt, None
             self._last_mqtt = self._last_http = None
+            self._mqtt_fields.clear()
             if old:
                 old.stop()
         return 0
@@ -596,6 +599,8 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
                 else:
                     payload.update(job)
             self._last_mqtt = time.monotonic()
+            for field, value in changes.items():
+                self._mqtt_fields[field] = (self._last_mqtt, value)
             self._status_cache[pid] = (self._last_mqtt, payload)
             printer = self._find_printer(pid) or {"id": pid}
             self._emit_message(pid, _build_orca_push_status(printer, payload))
@@ -730,8 +735,15 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
                 if pid != self.selected or token != load_state().get("token"):
                     return
                 self._last_http = time.monotonic()
-                if self._last_mqtt is not None and self._last_mqtt > now:
-                    return
+                # HTTP is authoritative for job identity and lifecycle. Preserve only
+                # newer MQTT device measurements, never an old job's progress.
+                newer = {key: value for key, (stamp, value) in self._mqtt_fields.items()
+                         if stamp > now}
+                if newer and str(raw_status.get("device_status")) == "1":
+                    raw_status = dict(raw_status)
+                    parameters = raw_status.get("parameter")
+                    raw_status["parameter"] = {**(parameters if isinstance(parameters, dict) else {}), **newer}
+                    status = self._page_status(pid, raw_status, fetch=False)
                 self._status_cache[pid] = (self._last_http, raw_status)
                 page.post_message({"status": status, "device_id": pid,
                                    **self._transport(raw_status)})
@@ -852,6 +864,14 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
             printer_id = int(state.get("printer_id") or self.selected or 0)
         if not printer_id or (self.printers and not self._find_printer(printer_id)):
             return -7002
+        with self._lock:
+            already_sending = printer_id in self._sending_printers
+            if not already_sending:
+                self._sending_printers.add(printer_id)
+        if already_sending:
+            if update_fn:
+                update_fn(1, 0, "A file is already being sent to this printer")
+            return -1
         tmp = None
         try:
             check_cancel(cancel_fn)
@@ -862,6 +882,8 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
             if any(index >= 0 for index in mapping) and getattr(params, "task_use_ams", None) is not False:
                 raw_status = CloudApi(state["token"]).status(printer_id)
             task_settings, ams_info = _build_anycubic_print_options(params, raw_status)
+            if state["token"] != load_state().get("token"):
+                raise CloudError("Cloud account changed. Please retry.")
             CloudApi(state["token"]).upload_and_print(
                 printer_id,
                 path,
@@ -883,6 +905,8 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
                     tmp.unlink()
                 except OSError:
                     _log.warning("Could not remove temporary G-code")
+            with self._lock:
+                self._sending_printers.discard(printer_id)
 
     def start_local_print(self, params, update_fn, cancel_fn):
         # The local agent route still uploads through authenticated Anycubic Cloud.

@@ -337,7 +337,7 @@ class PluginTests(unittest.TestCase):
             client = api.CloudApi()
             client.request = Mock(side_effect=[
                 {"data": {"id": 1, "preSignUrl": "https://example.invalid/upload"}},
-                {"data": {"id": 2}}, {"code": 1},
+                {"data": {"id": 2}}, {"data": []}, {"code": 1},
                 {"code": 1, "data": [{"id": 3, "printer_id": 1,
                                       "gcode_name": path.stem, "print_status": 5}]},
                 {},
@@ -379,7 +379,7 @@ class PluginTests(unittest.TestCase):
         client.status = Mock(return_value={"id": 1, "device_status": 1, "is_printing": 1})
         client.request = Mock(side_effect=[
             {"data": {"id": 1, "preSignUrl": "https://example.invalid/upload"}},
-            {"data": {"id": 2}}, {"code": 1},
+            {"data": {"id": 2}}, {"data": []}, {"code": 1},
             {"code": 1, "data": [{"id": 3, "printer_id": 1, "gcode_name": path.stem,
                                    "print_status": 3, "reason": 10537}]},
             {},
@@ -410,6 +410,59 @@ class PluginTests(unittest.TestCase):
         self.assertEqual(job["id"], 12345)
         self.assertEqual(job["print_status"], 6)
         client.request.assert_called_once()
+
+    def test_print_ack_ignores_previous_and_unidentified_jobs(self):
+        client = api.CloudApi()
+        old = {"id": 12, "printer_id": 1, "gcode_name": "job", "print_status": 2}
+        nameless = {"id": 13, "printer_id": 1, "print_status": 1}
+        new = {"id": 14, "printer_id": 1, "gcode_name": "job.gcode", "print_status": 1}
+        client.request = Mock(side_effect=[
+            {"data": [old, nameless, dict(new, id=None)]},
+            {"data": [old, new]},
+        ])
+        with patch.object(api.time, "sleep"):
+            self.assertEqual(client._wait_for_print(1, "job.gcode", {"12"}), new)
+        self.assertEqual(client.request.call_count, 2)
+
+    def test_upload_preserves_file_when_order_response_is_lost(self):
+        path = self.path.with_suffix(".gcode")
+        path.write_bytes(b"gcode")
+        client = api.CloudApi()
+        client.status = Mock(return_value={"id": 1, "device_status": 1, "is_printing": 1})
+        client.request = Mock(side_effect=[
+            {"data": {"id": 1, "preSignUrl": "https://example.invalid/upload"}},
+            {"data": {"id": 2}}, {"data": []}, api.CloudError("connection lost"), {},
+        ])
+        with patch.object(api.urllib.request, "urlopen", return_value=io.BytesIO()):
+            with self.assertRaisesRegex(api.CloudError, "connection lost"):
+                client.upload_and_print(1, path)
+        self.assertEqual(client.request.call_args.args[2]["is_delete_cos"], 0)
+
+    def test_parallel_upload_to_same_printer_is_rejected(self):
+        params = Params(filename=self.path, plate_index=1, dev_id="1")
+        def upload(*args, **kwargs):
+            self.assertEqual(self.agent.start_print(params, None, None, None), -1)
+        self.api.upload_and_print.side_effect = upload
+        self.assertEqual(self.agent.start_print(params, None, None, None), 0)
+        self.api.upload_and_print.assert_called_once()
+        self.assertFalse(self.agent._sending_printers)
+
+    def test_http_job_lifecycle_survives_concurrent_mqtt_update(self):
+        agent = self.agent
+        agent.mqtt = Mock()
+        agent._status_cache[1] = (0, {"device_status": 1,
+                                     "project": {"task_id": 12, "print_status": 1, "progress": 90}})
+        def status(pid):
+            agent._mqtt_state(agent.mqtt, pid, {"curr_nozzle_temp": 215, "progress": 95})
+            return {"device_status": 1, "parameter": {"curr_nozzle_temp": 200},
+                    "project": {"task_id": 13, "print_status": 9, "progress": 0}}
+        self.api.status.side_effect = status
+        agent.poll_status_for_page(self.page)
+        snapshot = agent._status_cache[1][1]
+        self.assertEqual(snapshot["project"]["task_id"], 13)
+        self.assertEqual(snapshot["project"]["progress"], 0)
+        self.assertEqual(snapshot["parameter"]["curr_nozzle_temp"], 215)
+        self.assertEqual(self.page.post_message.call_args.args[0]["status"]["state"], "Preparing")
 
     def test_api_code_zero_is_a_cloud_error(self):
         response = io.BytesIO(json.dumps({"code": 0, "msg": "No slicer found"}).encode())

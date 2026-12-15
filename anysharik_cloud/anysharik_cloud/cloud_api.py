@@ -217,18 +217,26 @@ class CloudApi:
                 or status.get("project")):
             raise CloudError("Printer must be online and idle to start a print")
 
-    def _wait_for_print(self, printer_id, filename):
+    def _recent_prints(self, printer_id):
+        response = self.request("GET", "/work/project/getProjects", query={"page": 1, "limit": 20})
+        jobs = response.get("data")
+        if not isinstance(jobs, list):
+            raise CloudError("Cloud returned an invalid print history")
+        return [job for job in jobs if isinstance(job, dict)
+                and str(job.get("printer_id")) == str(printer_id)]
+
+    def _wait_for_print(self, printer_id, filename, previous_ids=()):
         expected_name = _job_name(filename)
+        previous_ids = set(previous_ids)
         deadline = time.monotonic() + PRINT_ACK_TIMEOUT
         while True:
-            response = self.request("GET", "/work/project/getProjects", query={"page": 1, "limit": 20})
-            jobs = response.get("data") or []
             matching = []
-            for job in jobs:
-                if not isinstance(job, dict) or str(job.get("printer_id")) != str(printer_id):
+            for job in self._recent_prints(printer_id):
+                job_id = job.get("id")
+                if job_id in (None, "") or str(job_id) in previous_ids:
                     continue
                 name = _job_name(job.get("gcode_name") or job.get("name") or "")
-                if name and name != expected_name:
+                if not name or name != expected_name:
                     continue
                 matching.append(job)
             matching.sort(key=lambda job: str(job.get("create_time") or job.get("id") or ""), reverse=True)
@@ -290,6 +298,12 @@ class CloudApi:
                     merged_settings.update(task_settings)
                 check_cancel(cancel)
                 self._require_idle_printer(printer_id)
+                previous_ids = {str(job["id"]) for job in self._recent_prints(printer_id)
+                                if job.get("id") not in (None, "")}
+                check_cancel(cancel)
+                # A lost response may mean the printer already received the order.
+                # Preserve the registered file instead of deleting a possible active job.
+                keep_cloud_file = True
                 self.request("POST", "/work/operation/sendOrder", {
                     "order_id": 1, "printer_id": int(printer_id), "project_id": 0,
                     "data": {"filetype": 0, "file_key": "", "file_name": "", "file_id": int(file_id),
@@ -298,9 +312,8 @@ class CloudApi:
                              "slice_param": None, "slice_size": None, "template_id": 0},
                     "ams_info": ams_info, "settings": None,
                 })
-                keep_cloud_file = True
                 if progress: progress(97, "Waiting for printer")
-                self._wait_for_print(printer_id, path.name)
+                self._wait_for_print(printer_id, path.name, previous_ids)
         finally:
             try:
                 self.request("POST", "/v2/cloud_storage/unlockStorageSpace", {
