@@ -940,6 +940,15 @@ class PluginTests(unittest.TestCase):
         self.assertIn('id="account-profile-email"', ui)
         self.assertIn('class="permission-note"', ui)
 
+    def test_axis_grid_and_current_material_swatch(self):
+        ui = p.CloudPage().get_ui()
+        self.assertIn("grid-area:1/2", ui)
+        self.assertIn("grid-area:3/2", ui)
+        self.assertIn("min-height:44px", ui)
+        self.assertIn("function materialPalette(color)", ui)
+        self.assertIn("function renderMaterialSwatches()", ui)
+        self.assertIn('button.setAttribute("aria-pressed"', ui)
+
     def test_dashboard_instruments_preserve_existing_controls(self):
         ui = p.CloudPage().get_ui()
         for element in ("job-layers", "job-remaining", "job-eta", "bar-fan-model",
