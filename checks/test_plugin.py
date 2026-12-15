@@ -579,12 +579,37 @@ class PluginTests(unittest.TestCase):
         with self.assertRaises(p.CloudError):
             client.cloud_files()
 
+    def test_cloud_storage_and_optional_file_details(self):
+        client = api.CloudApi()
+        client.request = Mock(return_value={"data": {"used_bytes": "100", "total_bytes": 1000}})
+        self.assertEqual(client.cloud_storage(), {"used": 100, "total": 1000})
+        client.request.assert_called_once_with("POST", "/work/index/getUserStore", {})
+        client.request.return_value = {"data": {"used_bytes": -1, "total_bytes": 0}}
+        with self.assertRaises(p.CloudError):
+            client.cloud_storage()
+        client.request.return_value = {"data": [{"old_filename": "model.gcode", "size": 20,
+            "estimate": "90", "material_name": "PETG", "layer_height": "0.2",
+            "supplies_usage": "1234", "size_x": 2, "size_y": "NaN", "size_z": 4}]}
+        result = client.cloud_files()
+        self.assertEqual(result["entries"][0]["details"], {"seconds": 90, "material": "PETG",
+            "layer_mm": 0.2, "filament_mm": 1234.0, "x_mm": 2.0, "z_mm": 4.0})
+
+    def test_cloud_files_survive_optional_quota_failure(self):
+        self.api.cloud_files.return_value = {"page": 1, "entries": [], "has_more": False}
+        self.api.cloud_storage.side_effect = p.CloudError("unavailable")
+        self.agent.load_print_history(self.page, 1, 23, "test", collection="files")
+        messages = [call.args[0] for call in self.page.post_message.call_args_list]
+        self.assertEqual(messages[0]["history_request"], 23)
+        self.assertEqual(messages[1], {"cloud_storage": None, "storage_request": 23})
+
     def test_cloud_files_use_account_scoped_collection(self):
         self.api.cloud_files.return_value = {"page": 1, "entries": [], "has_more": False}
+        self.api.cloud_storage.return_value = {"used": 50, "total": 100}
         self.agent.load_print_history(self.page, 1, 21, "test", collection="files")
         self.api.cloud_files.assert_called_once_with(1)
         self.api.print_history.assert_not_called()
-        self.assertEqual(self.page.post_message.call_args.args[0]["history_request"], 21)
+        self.assertEqual(self.page.post_message.call_args_list[0].args[0]["history_request"], 21)
+        self.assertEqual(self.page.post_message.call_args.args[0]["cloud_storage"], {"used": 50, "total": 100})
         self.agent.load_print_history(self.page, 1, 22, "wrong", collection="files")
         self.api.cloud_files.assert_called_once()
 

@@ -88,6 +88,18 @@ def can_move(status):
                     and tool.get("status") == 1 for tool in status.get("tools") or []))
 
 
+def _file_number(value, integer=False):
+    if isinstance(value, bool):
+        return None
+    try:
+        n = float(value)
+        if not 0 <= n <= 2**53 - 1 or (integer and not n.is_integer()):
+            return None
+        return int(n) if integer else n
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
 def _job_name(value):
     name = str(value or "").strip().replace("\\", "/").rsplit("/", 1)[-1].casefold()
     for suffix in (".gcode.3mf", ".gcode", ".3mf"):
@@ -257,6 +269,16 @@ class CloudApi:
             })
         return {"page": page, "entries": entries, "has_more": len(jobs) >= 20 and page < 10000}
 
+    def cloud_storage(self):
+        data = self.request("POST", "/work/index/getUserStore", {}).get("data")
+        if not isinstance(data, dict):
+            raise CloudError("Cloud returned invalid storage information")
+        used = _file_number(data.get("used_bytes"), integer=True)
+        total = _file_number(data.get("total_bytes"), integer=True)
+        if used is None or total is None or total == 0:
+            raise CloudError("Cloud returned invalid storage capacity")
+        return {"used": used, "total": total}
+
     def cloud_files(self, page=1):
         # Community-documented Anycubic file listing: read-only POST with pagination.
         if type(page) is not int or not 1 <= page <= 10000:
@@ -272,15 +294,22 @@ class CloudApi:
             def field(key, limit):
                 value = item.get(key)
                 return str(value)[:limit] if isinstance(value, (str, int, float)) else ""
-            try:
-                size = int(item.get("size"))
-                if not 0 <= size <= 2**53 - 1:
-                    size = None
-            except (TypeError, ValueError, OverflowError):
-                size = None
-            entries.append({"name": field("old_filename", 512) or field("filename", 512),
-                            "size": size, "created": field("time", 64),
-                            "format": field("file_extension", 32)})
+            entry = {"name": field("old_filename", 512) or field("filename", 512),
+                     "size": _file_number(item.get("size"), integer=True), "created": field("time", 64),
+                     "format": field("file_extension", 32)}
+            details = {}
+            material = field("material_name", 128)
+            if material:
+                details["material"] = material
+            for source, target in (("estimate", "seconds"), ("layer_height", "layer_mm"),
+                                   ("supplies_usage", "filament_mm"), ("size_x", "x_mm"),
+                                   ("size_y", "y_mm"), ("size_z", "z_mm")):
+                value = _file_number(item.get(source), integer=source == "estimate")
+                if value is not None:
+                    details[target] = value
+            if details:
+                entry["details"] = details
+            entries.append(entry)
         return {"page": page, "entries": entries, "has_more": len(files) >= 20 and page < 10000}
 
     def _wait_for_print(self, printer_id, filename, previous_ids=()):

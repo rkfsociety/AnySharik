@@ -7,7 +7,7 @@
 # name = "AnySharik"
 # description = "Anycubic Cloud printer control, printing and telemetry. Full access in plugin Permissions recommended for stable operation."
 # author = "AnySharik"
-# version = "0.3.56"
+# version = "0.3.57"
 # ///
 from __future__ import annotations
 
@@ -248,7 +248,8 @@ class CloudPage(orca.pages.PagesPluginCapabilityBase):
                 return
             if unique:
                 agent._pending.add(key)
-            worker = agent._poll_worker if key in ("poll_status", "history", "files") else agent._ui_worker
+            worker = (agent._collection_worker if key in ("history", "files")
+                      else agent._poll_worker if key == "poll_status" else agent._ui_worker)
             request = dict(data)
             if action in ("history", "files"):
                 request["_history_token"] = load_state().get("token", "")
@@ -382,6 +383,7 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
         self._mqtt_fields = {}
         self._ui_worker = ThreadPoolExecutor(max_workers=1)
         self._poll_worker = ThreadPoolExecutor(max_workers=1)
+        self._collection_worker = ThreadPoolExecutor(max_workers=1)
         self._last_mqtt = None
         self._last_http = None
         self._poll_failures = 0
@@ -392,7 +394,7 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
         return "AnySharik printer agent"
 
     def get_agent_info(self):
-        return orca.printer_agent.AgentInfo(AGENT_ID, "AnySharik", "0.3.56", "Anycubic Cloud")
+        return orca.printer_agent.AgentInfo(AGENT_ID, "AnySharik", "0.3.57", "Anycubic Cloud")
 
     def _post(self, page, payload):
         if not self._closed.is_set() and page is not None:
@@ -424,6 +426,7 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
             self._ui_worker.submit(self._stop_camera_sessions)
             self._ui_worker.shutdown(wait=False)
             self._poll_worker.shutdown(wait=False, cancel_futures=True)
+            self._collection_worker.shutdown(wait=False, cancel_futures=True)
 
     def _cb(self, name, fn):
         with self._lock:
@@ -775,6 +778,16 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
                     entry["name"] = _normalize_status({"project": {"name": entry["name"]}})["file"]
             if not self._closed.is_set() and token == load_state().get("token"):
                 self._post(page, {"history": history, "history_request": request_id})
+            # Deliver the file list first. Quota is optional and may be slow.
+            if collection == "files" and number == 1 and not self._closed.is_set() and token == load_state().get("token"):
+                try:
+                    storage = api.cloud_storage()
+                except AuthError:
+                    raise
+                except CloudError:
+                    storage = None
+                if not self._closed.is_set() and token == load_state().get("token"):
+                    self._post(page, {"cloud_storage": storage, "storage_request": request_id})
         except CloudError as exc:
             if self._closed.is_set() or token != load_state().get("token"):
                 return

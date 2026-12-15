@@ -1577,6 +1577,14 @@ button.danger.armed {
 .history-toolbar { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-top:12px; flex:none; }
 .history-toolbar .history-page { margin-inline:auto; color:var(--muted); }
 #history-count { color:var(--muted); font-size:12px; }
+.history-storage { flex:none; margin-bottom:12px; padding:10px 12px; border:1px solid var(--border); border-radius:8px; background:var(--surface); }
+.history-storage[hidden],.history-storage-track[hidden] { display:none; }
+.history-storage-label { display:flex; flex-wrap:wrap; justify-content:space-between; gap:4px 12px; color:var(--muted); font-size:12px; }
+.history-storage-track { height:6px; border-radius:5px; background:var(--surface-2); overflow:hidden; margin-top:7px; }
+.history-storage-fill { height:100%; background:var(--accent); width:0; }
+.history-storage-fill.full { background:var(--warn); }
+.history-file-details { display:flex; flex-wrap:wrap; gap:4px 10px; font-size:11px; font-weight:400; margin-top:5px; color:var(--muted); }
+.history-filters .history-order { flex:0 1 190px; }
 @media(max-width:600px) {
   #history-modal .modal { width:100%; height:calc(100vh - 32px); padding:12px; }
   .history-filters { gap:6px; }
@@ -1909,10 +1917,16 @@ button.danger.armed {
       <button class="banner-close" onclick="closeHistoryModal()" title="Close">&times;</button>
     </div>
     <p id="history-description">Print jobs in your Anycubic Cloud account. Filters apply to the current page.</p>
+    <div id="history-storage" class="history-storage" hidden>
+      <div class="history-storage-label"><span>Cloud storage</span><span id="history-storage-value"></span></div>
+      <div id="history-storage-track" class="history-storage-track" role="progressbar" aria-label="Cloud storage" aria-valuemin="0" aria-valuemax="100"><div id="history-storage-fill" class="history-storage-fill"></div></div>
+    </div>
     <div class="history-filters">
       <label><span>Search by name</span><input id="history-search" type="search" oninput="renderHistory()"></label>
       <label id="history-printer-filter"><span>Printer</span><select id="history-printer" onchange="renderHistory()"></select></label>
       <label id="history-status-filter"><span>Status</span><select id="history-state-filter" onchange="renderHistory()"></select></label>
+      <label id="history-format-filter"><span>Format</span><select id="history-format" onchange="renderHistory()"></select></label>
+      <label class="history-order"><span>Sort</span><select id="history-sort" onchange="renderHistory()"></select></label>
     </div>
     <div class="history-scroll" id="history-scroll">
       <table class="history-table">
@@ -2103,6 +2117,9 @@ button.danger.armed {
 <script>
 const q = id => document.getElementById(id);
 const ru = {
+  "Cloud storage":"Облачное хранилище","Storage information unavailable":"Нет данных о хранилище","Free":"Свободно",
+  "All formats":"Все форматы","Sort":"Сортировка","Cloud order":"Порядок облака","Name A–Z":"Имя А–Я","Largest first":"Сначала крупные",
+  "Estimated print time":"Расчётное время печати","Layer height":"Высота слоя","Dimensions":"Размеры модели","Filament length":"Длина пластика",
   "Cloud files":"Облачные файлы","Cloud files in your Anycubic account. Search applies to the current page.":"Облачные файлы аккаунта Anycubic. Поиск действует на текущую страницу.",
   "Size":"Размер","Format":"Формат","Uploaded":"Дата загрузки","Loading cloud files…":"Загрузка облачных файлов…","Unable to load cloud files":"Не удалось загрузить облачные файлы","No files on this page.":"На этой странице нет файлов.","No matching files":"Нет подходящих файлов",
   "For stable operation, enable Full access in Plugins → AnySharik → Permissions if you trust this plugin. This bypasses some OrcaSlicer permission checks.":"Для стабильной работы включите «Полный доступ» в Плагины → AnySharik → Разрешения, если доверяете плагину. Этот режим обходит часть проверок разрешений OrcaSlicer.",
@@ -2183,7 +2200,7 @@ function translateLabels() {
   const walk = document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT);
   while (walk.nextNode()) {
     const node = walk.currentNode, label = node.data.trim();
-    if (!label || !Object.hasOwn(labels,label) || node.parentElement.closest("script,.printer-name,.printer-model,#printer-title,#job-file,#info-name,#auth-label,#move-title,#history-list,#history-count,#history-printer,#history-state-filter")) continue;
+    if (!label || !Object.hasOwn(labels,label) || node.parentElement.closest("script,.printer-name,.printer-model,#printer-title,#job-file,#info-name,#auth-label,#move-title,#history-list,#history-count,#history-printer,#history-state-filter,#history-format,#history-sort,#history-storage-value")) continue;
     if (russian) originalLabels.set(node, label);
     const original = originalLabels.get(node);
     const translated = !russian && ru[original] === label ? original : labels[label];
@@ -2228,6 +2245,7 @@ const app = {
   targets: { nozzle: 0, bed: 0, chamber: 0, fan_model: 0, fan_aux: 0, fan_exhaust: 0 },
   lastStatus: null,
   historyMode: "history",
+  cloudStorage: null,
   history: { request: 0, page: 1, entries: [], loading: false, error: false, hasMore: false },
   editingInline: false,
 };
@@ -2239,6 +2257,7 @@ function esc(v) {
 function openHistoryModal(mode="history") {
   if (!app.auth) return;
   app.historyMode = mode === "files" ? "files" : "history";
+  app.cloudStorage = null;
   q("history-modal").classList.add("open");
   resetHistoryFilters();
   requestHistory(1);
@@ -2246,6 +2265,7 @@ function openHistoryModal(mode="history") {
 }
 function closeHistoryModal() {
   q("history-modal").classList.remove("open");
+  app.cloudStorage = null;
   const request = app.history.request + 1;
   app.history = { request, page: 1, entries: [], loading: false, error: false, hasMore: false };
   resetHistoryFilters();
@@ -2268,6 +2288,8 @@ function resetHistoryFilters() {
   q("history-search").value = "";
   q("history-printer").value = "";
   q("history-state-filter").value = "";
+  q("history-format").value = "";
+  q("history-sort").value = "";
 }
 function historyOptions(select, options, fallback) {
   const previous = select.value;
@@ -2278,8 +2300,51 @@ function historyOptions(select, options, fallback) {
     select.add(new Option(previous,previous));
   select.value = previous;
 }
+function formatHistoryBytes(n) {
+  if (!Number.isFinite(n)) return "—";
+  const units = ["B","KB","MB","GB","TB","PB"];
+  let i = 0;
+  while (n >= 1000 && i < units.length - 1) { n /= 1000; i++; }
+  return new Intl.NumberFormat(russian ? "ru-RU" : "en", {maximumFractionDigits:2}).format(n) + " " + units[i];
+}
+function renderCloudStorage(files) {
+  q("history-storage").hidden = !files;
+  const quota = app.cloudStorage;
+  const valid = quota && Number.isFinite(quota.used) && Number.isFinite(quota.total) && quota.total > 0;
+  const percent = valid ? Math.min(100, Math.max(0, 100 * quota.used / quota.total)) : 0;
+  q("history-storage-value").textContent = valid
+    ? formatHistoryBytes(quota.used) + " / " + formatHistoryBytes(quota.total) + " · " + t("Free") + ": " + formatHistoryBytes(Math.max(0, quota.total-quota.used))
+    : t("Storage information unavailable");
+  q("history-storage-track").hidden = !valid;
+  q("history-storage-track").setAttribute("aria-valuenow", Math.round(percent));
+  q("history-storage-fill").style.width = percent + "%";
+  q("history-storage-fill").classList.toggle("full",percent >= 90);
+}
+function appendFileDetails(cell, details) {
+  if (!details || typeof details !== "object") return;
+  const items = [];
+  if (details.material) items.push(String(details.material));
+  if (Number.isFinite(details.seconds)) {
+    const mins = Math.round(details.seconds / 60);
+    items.push(t("Estimated print time") + ": " + Math.floor(mins/60) + " " + t("h") + " " + (mins%60) + (russian ? " мин" : " min"));
+  }
+  if (Number.isFinite(details.layer_mm)) items.push(t("Layer height") + ": " + details.layer_mm + " mm");
+  if ([details.x_mm, details.y_mm, details.z_mm].every(Number.isFinite))
+    items.push(t("Dimensions") + ": " + [details.x_mm,details.y_mm,details.z_mm].map(v=>Number(v.toFixed(2))).join(" × ") + " mm");
+  if (Number.isFinite(details.filament_mm)) items.push(t("Filament length") + ": " + (details.filament_mm/1000).toFixed(2) + (russian ? " м" : " m"));
+  if (!items.length) return;
+  const meta = document.createElement("div");
+  meta.className = "history-file-details";
+  for (const value of items) {
+    const span = document.createElement("span");
+    span.textContent = value;
+    meta.append(span);
+  }
+  cell.append(meta);
+}
 function renderHistory() {
   const h = app.history, files = app.historyMode === "files";
+  renderCloudStorage(files);
   q("history-title").textContent = t(files ? "Cloud files" : "Print history");
   q("history-description").textContent = t(files ? "Cloud files in your Anycubic account. Search applies to the current page." : "Print jobs in your Anycubic Cloud account. Filters apply to the current page.");
   q("history-column-2").textContent = t(files ? "Size" : "Printer");
@@ -2287,6 +2352,7 @@ function renderHistory() {
   q("history-column-4").textContent = t(files ? "Format" : "Status");
   q("history-printer-filter").style.display = files ? "none" : "";
   q("history-status-filter").style.display = files ? "none" : "";
+  q("history-format-filter").style.display = files ? "" : "none";
   q("history-page").textContent = h.page;
   q("history-refresh").disabled = h.loading;
   q("history-prev").disabled = h.loading || h.page <= 1;
@@ -2298,12 +2364,18 @@ function renderHistory() {
   }
   historyOptions(q("history-printer"), [...printerOptions], "All printers");
   historyOptions(q("history-state-filter"), ["Completed","Stopped","Printing","Paused","Unknown"].map(v=>[v,t(v)]), "All statuses");
+  const formats = [...new Set(h.entries.map(e=>String(e.format || "").toLowerCase()).filter(Boolean))].sort();
+  historyOptions(q("history-format"), formats.map(v=>[v,v.toUpperCase()]), "All formats");
+  historyOptions(q("history-sort"), [["name",t("Name A–Z")], ...(files ? [["size",t("Largest first")]] : [])], "Cloud order");
   const search = q("history-search").value.trim().toLocaleLowerCase();
   const printerFilter = q("history-printer").value, statusFilter = q("history-state-filter").value;
   const entries = h.entries.filter(entry =>
     (!search || String(entry.name || "").toLocaleLowerCase().includes(search)) &&
-    (files || ((!printerFilter || entry.printer_id === printerFilter) &&
-    (!statusFilter || entry.state === statusFilter))));
+    (files ? (!q("history-format").value || String(entry.format || "").toLowerCase() === q("history-format").value)
+      : ((!printerFilter || entry.printer_id === printerFilter) && (!statusFilter || entry.state === statusFilter))));
+  const sort = q("history-sort").value;
+  if (sort === "name") entries.sort((a,b)=>String(a.name || "").localeCompare(String(b.name || ""),russian?"ru":"en",{numeric:true}));
+  if (files && sort === "size") entries.sort((a,b)=>(b.size ?? -1)-(a.size ?? -1));
   q("history-count").textContent = h.loading || h.error ? "" : t("Shown") + ": " + entries.length + " / " + h.entries.length;
   const list = q("history-list");
   list.replaceChildren();
@@ -2321,9 +2393,10 @@ function renderHistory() {
     const name = document.createElement("td");
     name.className = "history-name";
     name.textContent = entry.name || t("Unknown file");
+    if (files) appendFileDetails(name,entry.details);
     const printer = document.createElement("td");
     printer.className = "history-meta";
-    printer.textContent = files ? (Number.isFinite(entry.size) ? (entry.size >= 1048576 ? (entry.size / 1048576).toFixed(2) + " MB" : (entry.size / 1024).toFixed(1) + " KB") : "—") : (entry.printer || (entry.printer_id ? t("Printer") + " #" + entry.printer_id : t("Unknown printer")));
+    printer.textContent = files ? formatHistoryBytes(entry.size) : (entry.printer || (entry.printer_id ? t("Printer") + " #" + entry.printer_id : t("Unknown printer")));
     const date = document.createElement("td");
     date.className = "history-meta";
     date.textContent = historyDate(entry.created);
@@ -3271,6 +3344,13 @@ function resetDevice() {
 orca.onMessage(d => {
   if (!d || typeof d !== "object") return;
   if (d.device_id && Number(d.device_id) !== Number(app.selected)) return;
+  if (d.storage_request !== undefined) {
+    if (app.auth && app.historyMode === "files" && d.storage_request === app.history.request && q("history-modal").classList.contains("open")) {
+      app.cloudStorage = d.cloud_storage || null;
+      renderCloudStorage(true);
+    }
+    return;
+  }
   if (d.history_request !== undefined) {
     if (!app.auth || d.history_request !== app.history.request || !q("history-modal").classList.contains("open")) return;
     app.history.loading = false;
