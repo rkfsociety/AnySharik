@@ -594,6 +594,35 @@ class PluginTests(unittest.TestCase):
         self.assertEqual(result["entries"][0]["details"], {"seconds": 90, "material": "PETG",
             "layer_mm": 0.2, "filament_mm": 1234.0, "x_mm": 2.0, "z_mm": 4.0})
 
+    def test_cloud_file_missing_metadata_and_internal_preview(self):
+        client = api.CloudApi()
+        url = "https://cloud-slice-prod.s3.us-east-2.amazonaws.com/model.png?signature=private"
+        client.request = Mock(return_value={"data": [{"old_filename": "model.gcode", "size": 0,
+            "estimate": 0, "layer_height": 0, "supplies_usage": 0, "size_x": 0,
+            "size_y": 0, "size_z": 0, "thumbnail": url}]})
+        entry = client.cloud_files()["entries"][0]
+        self.assertNotIn("details", entry)
+        self.assertEqual(entry["size"], 0)
+        self.assertEqual(entry["_preview_url"], url)
+
+    def test_file_preview_is_separate_and_account_scoped(self):
+        agent = self.agent
+        agent._file_preview_worker = Mock()
+        url = "https://cloud-slice-prod.s3.us-east-2.amazonaws.com/model.png?signature=private"
+        self.api.cloud_files.return_value = {"page": 2, "entries": [
+            {"name": "model.gcode", "_preview_url": url}], "has_more": False}
+        agent.load_print_history(self.page, 2, 35, "test", collection="files")
+        self.assertNotIn("_preview_url", self.page.post_message.call_args.args[0]["history"]["entries"][0])
+        fn, marker, token, urls = agent._file_preview_worker.submit.call_args.args
+        with patch.object(p, "project_thumbnail", return_value="data:image/png;base64,abc") as fetch:
+            fn(marker, token, urls)
+            fetch.assert_called_once_with(url)
+            self.assertEqual(self.page.post_message.call_args.args[0], {
+                "file_preview_request": 35, "file_preview_index": 0, "file_preview": "data:image/png;base64,abc"})
+            agent.cancel_file_previews(self.page, 35)
+            fn(marker, token, urls)
+            fetch.assert_called_once()
+
     def test_cloud_files_survive_optional_quota_failure(self):
         self.api.cloud_files.return_value = {"page": 1, "entries": [], "has_more": False}
         self.api.cloud_storage.side_effect = p.CloudError("unavailable")

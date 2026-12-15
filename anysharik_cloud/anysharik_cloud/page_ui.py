@@ -1583,7 +1583,12 @@ button.danger.armed {
 .history-storage-track { height:6px; border-radius:5px; background:var(--surface-2); overflow:hidden; margin-top:7px; }
 .history-storage-fill { height:100%; background:var(--accent); width:0; }
 .history-storage-fill.full { background:var(--warn); }
-.history-file-details { display:flex; flex-wrap:wrap; gap:4px 10px; font-size:11px; font-weight:400; margin-top:5px; color:var(--muted); }
+.history-file-details { display:flex; flex-wrap:wrap; gap:4px 10px; font-size:12px; font-weight:400; margin-top:5px; color:var(--muted); }
+.history-file-cell { display:flex; align-items:center; gap:12px; }
+.history-file-text { min-width:0; flex:1; overflow-wrap:anywhere; }
+.history-file-preview { width:64px; height:64px; flex:none; display:grid; place-items:center; border-radius:8px; border:1px solid var(--border); background:var(--surface-2); color:var(--muted); overflow:hidden; }
+.history-file-preview svg { width:24px; height:24px; opacity:.65; }
+.history-file-preview img { width:100%; height:100%; object-fit:contain; }
 .history-filters .history-order { flex:0 1 190px; }
 @media(max-width:600px) {
   #history-modal .modal { width:100%; height:calc(100vh - 32px); padding:12px; }
@@ -2264,6 +2269,8 @@ function openHistoryModal(mode="history") {
   q("history-search").focus();
 }
 function closeHistoryModal() {
+  if (q("history-modal").classList.contains("open"))
+    orca.postMessage({action:"collection_close",request_id:app.history.request});
   q("history-modal").classList.remove("open");
   app.cloudStorage = null;
   const request = app.history.request + 1;
@@ -2273,6 +2280,7 @@ function closeHistoryModal() {
 }
 function requestHistory(page) {
   if (!app.auth || !Number.isInteger(page) || page < 1 || page > 10000) return;
+  orca.postMessage({action:"collection_close",request_id:app.history.request});
   app.history = {request:app.history.request+1, page, entries:[], loading:true, error:false, hasMore:false};
   q("history-scroll").scrollTop = 0;
   renderHistory();
@@ -2319,6 +2327,28 @@ function renderCloudStorage(files) {
   q("history-storage-track").setAttribute("aria-valuenow", Math.round(percent));
   q("history-storage-fill").style.width = percent + "%";
   q("history-storage-fill").classList.toggle("full",percent >= 90);
+}
+function setFilePreview(box, image) {
+  if (typeof image !== "string" || !image.startsWith("data:image/png;base64,") || image.length > 350000) return;
+  const img = document.createElement("img");
+  img.alt = "";
+  img.src = image;
+  box.replaceChildren(img);
+}
+function appendFilePreview(cell, entry, index) {
+  const wrapper = document.createElement("div"), preview = document.createElement("div");
+  wrapper.className = "history-file-cell";
+  preview.className = "history-file-preview";
+  preview.dataset.filePreview = String(index);
+  preview.setAttribute("aria-hidden","true");
+  preview.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M7 3h7l5 5v13H7zM14 3v6h5M10 14h6M10 17h6"/></svg>';
+  setFilePreview(preview,entry.preview);
+  const description = document.createElement("div");
+  description.className = "history-file-text";
+  description.textContent = entry.name || t("Unknown file");
+  appendFileDetails(description,entry.details);
+  wrapper.append(preview,description);
+  cell.append(wrapper);
 }
 function appendFileDetails(cell, details) {
   if (!details || typeof details !== "object") return;
@@ -2392,8 +2422,8 @@ function renderHistory() {
     const row = document.createElement("tr");
     const name = document.createElement("td");
     name.className = "history-name";
-    name.textContent = entry.name || t("Unknown file");
-    if (files) appendFileDetails(name,entry.details);
+    if (files) appendFilePreview(name,entry,h.entries.indexOf(entry));
+    else name.textContent = entry.name || t("Unknown file");
     const printer = document.createElement("td");
     printer.className = "history-meta";
     printer.textContent = files ? formatHistoryBytes(entry.size) : (entry.printer || (entry.printer_id ? t("Printer") + " #" + entry.printer_id : t("Unknown printer")));
@@ -3344,6 +3374,16 @@ function resetDevice() {
 orca.onMessage(d => {
   if (!d || typeof d !== "object") return;
   if (d.device_id && Number(d.device_id) !== Number(app.selected)) return;
+  if (d.file_preview_request !== undefined) {
+    if (app.auth && app.historyMode === "files" && d.file_preview_request === app.history.request && q("history-modal").classList.contains("open")
+        && Number.isInteger(d.file_preview_index) && app.history.entries[d.file_preview_index]) {
+      const entry = app.history.entries[d.file_preview_index];
+      entry.preview = d.file_preview;
+      const box = q("history-list").querySelector('[data-file-preview="' + d.file_preview_index + '"]');
+      if (box) setFilePreview(box,entry.preview);
+    }
+    return;
+  }
   if (d.storage_request !== undefined) {
     if (app.auth && app.historyMode === "files" && d.storage_request === app.history.request && q("history-modal").classList.contains("open")) {
       app.cloudStorage = d.cloud_storage || null;

@@ -305,10 +305,15 @@ class CloudApi:
                                    ("supplies_usage", "filament_mm"), ("size_x", "x_mm"),
                                    ("size_y", "y_mm"), ("size_z", "z_mm")):
                 value = _file_number(item.get(source), integer=source == "estimate")
-                if value is not None:
+                # Zero is used by the cloud for missing slice metadata.
+                if value is not None and value > 0:
                     details[target] = value
             if details:
                 entry["details"] = details
+            thumbnail = item.get("thumbnail")
+            if isinstance(thumbnail, str) and 0 < len(thumbnail) <= 8192:
+                # Internal only: the agent removes this before posting entries.
+                entry["_preview_url"] = thumbnail
             entries.append(entry)
         return {"page": page, "entries": entries, "has_more": len(files) >= 20 and page < 10000}
 

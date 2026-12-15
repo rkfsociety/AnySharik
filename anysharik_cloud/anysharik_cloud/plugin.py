@@ -7,7 +7,7 @@
 # name = "AnySharik"
 # description = "Anycubic Cloud printer control, printing and telemetry. Full access in plugin Permissions recommended for stable operation."
 # author = "AnySharik"
-# version = "0.3.57"
+# version = "0.3.58"
 # ///
 from __future__ import annotations
 
@@ -241,6 +241,9 @@ class CloudPage(orca.pages.PagesPluginCapabilityBase):
         agent = _agent
         if agent is None:
             return
+        if action == "collection_close":
+            agent.cancel_file_previews(self, data.get("request_id"))
+            return
         key = "refresh" if action in ("load", "refresh") else action
         unique = key in ("refresh", "poll_status", "login", "axis", "workbench")
         with agent._lock:
@@ -384,6 +387,9 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
         self._ui_worker = ThreadPoolExecutor(max_workers=1)
         self._poll_worker = ThreadPoolExecutor(max_workers=1)
         self._collection_worker = ThreadPoolExecutor(max_workers=1)
+        self._file_preview_worker = ThreadPoolExecutor(max_workers=1)
+        self._file_preview_marker = None
+        self._file_preview_future = None
         self._last_mqtt = None
         self._last_http = None
         self._poll_failures = 0
@@ -394,7 +400,7 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
         return "AnySharik printer agent"
 
     def get_agent_info(self):
-        return orca.printer_agent.AgentInfo(AGENT_ID, "AnySharik", "0.3.57", "Anycubic Cloud")
+        return orca.printer_agent.AgentInfo(AGENT_ID, "AnySharik", "0.3.58", "Anycubic Cloud")
 
     def _post(self, page, payload):
         if not self._closed.is_set() and page is not None:
@@ -427,6 +433,8 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
             self._ui_worker.shutdown(wait=False)
             self._poll_worker.shutdown(wait=False, cancel_futures=True)
             self._collection_worker.shutdown(wait=False, cancel_futures=True)
+            self._file_preview_marker = None
+            self._file_preview_worker.shutdown(wait=False, cancel_futures=True)
 
     def _cb(self, name, fn):
         with self._lock:
@@ -761,14 +769,50 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
         if selected_id == self.selected and token == load_state().get("token", ""):
             self._post(page, payload)
 
+    def cancel_file_previews(self, page, request_id):
+        with self._lock:
+            marker = self._file_preview_marker
+            if marker is not None and marker[0] is page and marker[1] == request_id:
+                self._file_preview_marker = None
+                if self._file_preview_future is not None:
+                    self._file_preview_future.cancel()
+
+    def _load_file_previews(self, marker, token, urls):
+        def current():
+            return (not self._closed.is_set() and self._file_preview_marker is marker
+                    and token == load_state().get("token"))
+        for index, url in urls:
+            if not current():
+                return
+            try:
+                image = project_thumbnail(url)
+            except (OSError, ValueError, http.client.HTTPException):
+                continue
+            if image and current():
+                self._post(marker[0], {"file_preview_request": marker[1],
+                                       "file_preview_index": index, "file_preview": image})
+
     def load_print_history(self, page, number, request_id, token, collection="history"):
         if type(request_id) is not int or not 0 <= request_id <= 2**53 - 1:
             return
         if self._closed.is_set() or not token or token != load_state().get("token"):
             return
+        marker = (page, request_id)
+        with self._lock:
+            if self._closed.is_set():
+                return
+            self._file_preview_marker = marker
+            if self._file_preview_future is not None:
+                self._file_preview_future.cancel()
         try:
             api = CloudApi(token)
             history = api.cloud_files(number) if collection == "files" else api.print_history(number)
+            urls = []
+            if collection == "files":
+                for index, entry in enumerate(history["entries"]):
+                    url = entry.pop("_preview_url", None)
+                    if url:
+                        urls.append((index, url))
             for entry in history["entries"] if collection == "history" else []:
                 printer_id = entry["printer_id"]
                 printer = next((p for p in self.printers if str(p.get("id")) == printer_id), None)
@@ -778,6 +822,11 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
                     entry["name"] = _normalize_status({"project": {"name": entry["name"]}})["file"]
             if not self._closed.is_set() and token == load_state().get("token"):
                 self._post(page, {"history": history, "history_request": request_id})
+                if urls:
+                    with self._lock:
+                        if not self._closed.is_set() and self._file_preview_marker is marker:
+                            self._file_preview_future = self._file_preview_worker.submit(
+                                self._load_file_previews, marker, token, urls)
             # Deliver the file list first. Quota is optional and may be slow.
             if collection == "files" and number == 1 and not self._closed.is_set() and token == load_state().get("token"):
                 try:

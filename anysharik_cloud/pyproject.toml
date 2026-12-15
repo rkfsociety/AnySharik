@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "AnySharik"
-version = "0.3.57"
+version = "0.3.58"
 description = "Anycubic Cloud integration for OrcaSlicer. Full access in plugin Permissions recommended for stable operation."
 requires-python = ">=3.11"
 dependencies = ["aiohttp>=3.10"]
