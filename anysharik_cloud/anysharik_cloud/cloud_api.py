@@ -297,6 +297,11 @@ class CloudApi:
             entry = {"name": field("old_filename", 512) or field("filename", 512),
                      "size": _file_number(item.get("size"), integer=True), "created": field("time", 64),
                      "format": field("file_extension", 32)}
+            file_id = item.get("id")
+            if isinstance(file_id, str) and 0 < len(file_id) <= 16 and file_id.isascii() and file_id.isdecimal():
+                file_id = int(file_id)
+            if type(file_id) is int and 1 <= file_id <= 2**53 - 1:
+                entry["_file_id"] = file_id
             details = {}
             material = field("material_name", 128)
             if material:
@@ -316,6 +321,15 @@ class CloudApi:
                 entry["_preview_url"] = thumbnail
             entries.append(entry)
         return {"page": page, "entries": entries, "has_more": len(files) >= 20 and page < 10000}
+
+    def delete_cloud_file(self, file_id):
+        # The file manager uses a single account-owned cloud file ID, not a
+        # printer-local path or a print history ID.
+        if type(file_id) is not int or not 1 <= file_id <= 2**53 - 1:
+            raise CloudError("Invalid cloud file ID")
+        result = self.request("POST", "/work/index/delFiles", {"idArr": [file_id]})
+        if str(result.get("code")) != "1" or result.get("data") != "":
+            raise CloudError("Cloud did not confirm file deletion")
 
     def _wait_for_print(self, printer_id, filename, previous_ids=()):
         expected_name = _job_name(filename)

@@ -7,7 +7,7 @@
 # name = "AnySharik"
 # description = "Anycubic Cloud printer control, printing and telemetry. Full access in plugin Permissions recommended for stable operation."
 # author = "AnySharik"
-# version = "0.3.58"
+# version = "0.3.59"
 # ///
 from __future__ import annotations
 
@@ -251,10 +251,10 @@ class CloudPage(orca.pages.PagesPluginCapabilityBase):
                 return
             if unique:
                 agent._pending.add(key)
-            worker = (agent._collection_worker if key in ("history", "files")
+            worker = (agent._collection_worker if key in ("history", "files", "delete_file")
                       else agent._poll_worker if key == "poll_status" else agent._ui_worker)
             request = dict(data)
-            if action in ("history", "files"):
+            if action in ("history", "files", "delete_file"):
                 request["_history_token"] = load_state().get("token", "")
             if action == "axis":
                 request["expires"] = time.monotonic() + 10
@@ -264,7 +264,7 @@ class CloudPage(orca.pages.PagesPluginCapabilityBase):
         try:
             if agent is not _agent or agent._closed.is_set():
                 return
-            if action not in ("login", "load", "refresh", "logout", "select", "poll_status", "history", "files"):
+            if action not in ("login", "load", "refresh", "logout", "select", "poll_status", "history", "files", "delete_file"):
                 if target != agent.selected:
                     raise CloudError("Printer changed. Please retry.")
             self._handle(agent, data, action, target)
@@ -294,6 +294,8 @@ class CloudPage(orca.pages.PagesPluginCapabilityBase):
             agent.poll_status_for_page(self, periodic=True)
         elif action in ("history", "files"):
             agent.load_print_history(self, data.get("page"), data.get("request_id"), data.get("_history_token"), collection=action)
+        elif action == "delete_file":
+            agent.delete_listed_file(self, data.get("request_id"), data.get("index"), data.get("_history_token"), data.get("confirmed") is True)
         elif action == "select":
             agent._stop_camera_sessions()
             pid = int(data.get("id") or 0)
@@ -389,6 +391,7 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
         self._collection_worker = ThreadPoolExecutor(max_workers=1)
         self._file_preview_worker = ThreadPoolExecutor(max_workers=1)
         self._file_preview_marker = None
+        self._file_snapshot = None
         self._file_preview_future = None
         self._last_mqtt = None
         self._last_http = None
@@ -400,7 +403,7 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
         return "AnySharik printer agent"
 
     def get_agent_info(self):
-        return orca.printer_agent.AgentInfo(AGENT_ID, "AnySharik", "0.3.58", "Anycubic Cloud")
+        return orca.printer_agent.AgentInfo(AGENT_ID, "AnySharik", "0.3.59", "Anycubic Cloud")
 
     def _post(self, page, payload):
         if not self._closed.is_set() and page is not None:
@@ -434,6 +437,7 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
             self._poll_worker.shutdown(wait=False, cancel_futures=True)
             self._collection_worker.shutdown(wait=False, cancel_futures=True)
             self._file_preview_marker = None
+            self._file_snapshot = None
             self._file_preview_worker.shutdown(wait=False, cancel_futures=True)
 
     def _cb(self, name, fn):
@@ -771,6 +775,9 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
 
     def cancel_file_previews(self, page, request_id):
         with self._lock:
+            snapshot = self._file_snapshot
+            if snapshot is not None and snapshot[0] is page and snapshot[1] == request_id:
+                self._file_snapshot = None
             marker = self._file_preview_marker
             if marker is not None and marker[0] is page and marker[1] == request_id:
                 self._file_preview_marker = None
@@ -802,15 +809,21 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
             if self._closed.is_set():
                 return
             self._file_preview_marker = marker
+            self._file_snapshot = None
             if self._file_preview_future is not None:
                 self._file_preview_future.cancel()
         try:
             api = CloudApi(token)
             history = api.cloud_files(number) if collection == "files" else api.print_history(number)
             urls = []
+            listed = {}
             if collection == "files":
                 for index, entry in enumerate(history["entries"]):
                     url = entry.pop("_preview_url", None)
+                    file_id = entry.pop("_file_id", None)
+                    if type(file_id) is int and file_id > 0 and entry.get("name"):
+                        listed[index] = (file_id, entry["name"])
+                        entry["can_delete"] = True
                     if url:
                         urls.append((index, url))
             for entry in history["entries"] if collection == "history" else []:
@@ -821,6 +834,9 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
                 if entry["name"]:
                     entry["name"] = _normalize_status({"project": {"name": entry["name"]}})["file"]
             if not self._closed.is_set() and token == load_state().get("token"):
+                with self._lock:
+                    if collection == "files" and self._file_preview_marker is marker:
+                        self._file_snapshot = (page, request_id, token, number, listed)
                 self._post(page, {"history": history, "history_request": request_id})
                 if urls:
                     with self._lock:
@@ -842,6 +858,43 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
                 return
             self._post(page, {"history_request": request_id, "history_error":
                               "Unable to load cloud files" if collection == "files" else "Unable to load print history"})
+            if isinstance(exc, AuthError):
+                self._handle_failure(page, token, exc)
+
+    def delete_listed_file(self, page, request_id, index, token, confirmed=False):
+        if type(request_id) is not int or type(index) is not int or confirmed is not True:
+            return
+        if self._closed.is_set() or not token or token != load_state().get("token"):
+            return
+        def respond(message, ok=False):
+            if not self._closed.is_set() and token == load_state().get("token"):
+                self._post(page, {"file_delete_request": request_id,
+                                  "file_delete_ok": ok, "file_delete_message": message})
+        with self._lock:
+            snapshot = self._file_snapshot
+            if (snapshot is None or snapshot[0] is not page or snapshot[1] != request_id
+                    or snapshot[2] != token or index not in snapshot[4]):
+                snapshot = None
+            else:
+                file_id, name = snapshot[4].pop(index)
+                number = snapshot[3]
+        if snapshot is None:
+            respond("File list changed. Refresh and try again.")
+            return
+        try:
+            api = CloudApi(token)
+            # Recheck identity against the live account list before a destructive call.
+            entries = api.cloud_files(number)["entries"]
+            if not any(e.get("_file_id") == file_id and e.get("name") == name for e in entries):
+                respond("File list changed. Refresh and try again.")
+                return
+            with self._lock:
+                if self._closed.is_set() or self._file_snapshot is not snapshot or token != load_state().get("token"):
+                    return
+            api.delete_cloud_file(file_id)
+            respond("Cloud file deleted.", ok=True)
+        except CloudError as exc:
+            respond("Deletion not confirmed. Refresh the list before trying again.")
             if isinstance(exc, AuthError):
                 self._handle_failure(page, token, exc)
 

@@ -1577,6 +1577,11 @@ button.danger.armed {
 .history-toolbar { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-top:12px; flex:none; }
 .history-toolbar .history-page { margin-inline:auto; color:var(--muted); }
 #history-count { color:var(--muted); font-size:12px; }
+.history-file-actions { display:flex; flex-wrap:wrap; gap:5px; margin-top:8px; align-items:center; }
+.history-file-actions button { padding:5px 8px; font-size:12px; }
+.history-delete-warning { flex-basis:100%; font-size:12px; color:var(--danger); }
+#history-notice { margin-top:8px; color:var(--muted); font-size:12px; }
+#history-notice:empty { display:none; }
 .history-storage { flex:none; margin-bottom:12px; padding:10px 12px; border:1px solid var(--border); border-radius:8px; background:var(--surface); }
 .history-storage[hidden],.history-storage-track[hidden] { display:none; }
 .history-storage-label { display:flex; flex-wrap:wrap; justify-content:space-between; gap:4px 12px; color:var(--muted); font-size:12px; }
@@ -1940,6 +1945,7 @@ button.danger.armed {
         <tbody id="history-list" aria-live="polite"></tbody>
       </table>
     </div>
+    <div id="history-notice" role="status"></div>
     <div class="history-toolbar">
       <button id="history-refresh" onclick="requestHistory(app.history.page)">Refresh</button>
       <span id="history-count"></span>
@@ -2122,6 +2128,11 @@ button.danger.armed {
 <script>
 const q = id => document.getElementById(id);
 const ru = {
+  "Delete file":"Удалить файл","Delete permanently":"Удалить навсегда","Keep file":"Оставить файл",
+  "Delete this file from Anycubic Cloud? This cannot be undone. Do not delete files used by active print jobs.":"Удалить этот файл из Anycubic Cloud? Действие необратимо. Не удаляйте файлы активных заданий печати.",
+  "Deleting…":"Удаление…","Cloud file deleted.":"Облачный файл удалён.",
+  "File list changed. Refresh and try again.":"Список файлов изменился. Обновите его и повторите попытку.",
+  "Deletion not confirmed. Refresh the list before trying again.":"Удаление не подтверждено. Обновите список перед повторной попыткой.",
   "Cloud storage":"Облачное хранилище","Storage information unavailable":"Нет данных о хранилище","Free":"Свободно",
   "All formats":"Все форматы","Sort":"Сортировка","Cloud order":"Порядок облака","Name A–Z":"Имя А–Я","Largest first":"Сначала крупные",
   "Estimated print time":"Расчётное время печати","Layer height":"Высота слоя","Dimensions":"Размеры модели","Filament length":"Длина пластика",
@@ -2205,7 +2216,7 @@ function translateLabels() {
   const walk = document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT);
   while (walk.nextNode()) {
     const node = walk.currentNode, label = node.data.trim();
-    if (!label || !Object.hasOwn(labels,label) || node.parentElement.closest("script,.printer-name,.printer-model,#printer-title,#job-file,#info-name,#auth-label,#move-title,#history-list,#history-count,#history-printer,#history-state-filter,#history-format,#history-sort,#history-storage-value")) continue;
+    if (!label || !Object.hasOwn(labels,label) || node.parentElement.closest("script,.printer-name,.printer-model,#printer-title,#job-file,#info-name,#auth-label,#move-title,#history-list,#history-count,#history-printer,#history-state-filter,#history-format,#history-sort,#history-storage-value,#history-notice")) continue;
     if (russian) originalLabels.set(node, label);
     const original = originalLabels.get(node);
     const translated = !russian && ru[original] === label ? original : labels[label];
@@ -2250,6 +2261,7 @@ const app = {
   targets: { nozzle: 0, bed: 0, chamber: 0, fan_model: 0, fan_aux: 0, fan_exhaust: 0 },
   lastStatus: null,
   historyMode: "history",
+  fileDelete: {index:null, pending:false, notice:""},
   cloudStorage: null,
   history: { request: 0, page: 1, entries: [], loading: false, error: false, hasMore: false },
   editingInline: false,
@@ -2263,6 +2275,7 @@ function openHistoryModal(mode="history") {
   if (!app.auth) return;
   app.historyMode = mode === "files" ? "files" : "history";
   app.cloudStorage = null;
+  app.fileDelete = {index:null,pending:false,notice:""};
   q("history-modal").classList.add("open");
   resetHistoryFilters();
   requestHistory(1);
@@ -2273,13 +2286,16 @@ function closeHistoryModal() {
     orca.postMessage({action:"collection_close",request_id:app.history.request});
   q("history-modal").classList.remove("open");
   app.cloudStorage = null;
+  app.fileDelete = {index:null,pending:false,notice:""};
   const request = app.history.request + 1;
   app.history = { request, page: 1, entries: [], loading: false, error: false, hasMore: false };
   resetHistoryFilters();
   renderHistory();
 }
 function requestHistory(page) {
-  if (!app.auth || !Number.isInteger(page) || page < 1 || page > 10000) return;
+  if (!app.auth || app.fileDelete.pending || !Number.isInteger(page) || page < 1 || page > 10000) return;
+  app.fileDelete.index = null;
+  app.fileDelete.notice = "";
   orca.postMessage({action:"collection_close",request_id:app.history.request});
   app.history = {request:app.history.request+1, page, entries:[], loading:true, error:false, hasMore:false};
   q("history-scroll").scrollTop = 0;
@@ -2372,6 +2388,37 @@ function appendFileDetails(cell, details) {
   }
   cell.append(meta);
 }
+function appendFileActions(cell, entry, index) {
+  if (!entry.can_delete) return;
+  const actions = document.createElement("div");
+  actions.className = "history-file-actions";
+  function button(label, fn, danger=false) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.textContent = t(label);
+    b.disabled = app.fileDelete.pending;
+    if (danger) b.className = "danger";
+    b.onclick = fn;
+    actions.append(b);
+  }
+  if (app.fileDelete.index === index) {
+    const warning = document.createElement("div");
+    warning.className = "history-delete-warning";
+    warning.textContent = t("Delete this file from Anycubic Cloud? This cannot be undone. Do not delete files used by active print jobs.");
+    actions.append(warning);
+    button(app.fileDelete.pending ? "Deleting…" : "Delete permanently", () => {
+      if (!app.auth || app.fileDelete.pending || app.historyMode !== "files") return;
+      app.fileDelete.pending = true;
+      app.fileDelete.notice = "";
+      renderHistory();
+      orca.postMessage({action:"delete_file",request_id:app.history.request,index,confirmed:true});
+    }, true);
+    button("Keep file", () => {app.fileDelete.index=null;renderHistory();});
+  } else {
+    button("Delete file", () => {app.fileDelete.index=index;app.fileDelete.notice="";renderHistory();}, true);
+  }
+  cell.append(actions);
+}
 function renderHistory() {
   const h = app.history, files = app.historyMode === "files";
   renderCloudStorage(files);
@@ -2384,9 +2431,10 @@ function renderHistory() {
   q("history-status-filter").style.display = files ? "none" : "";
   q("history-format-filter").style.display = files ? "" : "none";
   q("history-page").textContent = h.page;
-  q("history-refresh").disabled = h.loading;
-  q("history-prev").disabled = h.loading || h.page <= 1;
-  q("history-next").disabled = h.loading || !h.hasMore;
+  q("history-notice").textContent = t(app.fileDelete.notice || "");
+  q("history-refresh").disabled = h.loading || app.fileDelete.pending;
+  q("history-prev").disabled = h.loading || app.fileDelete.pending || h.page <= 1;
+  q("history-next").disabled = h.loading || app.fileDelete.pending || !h.hasMore;
   const printerOptions = new Map(app.printers.map(p => [String(p.id), String(p.name || p.id)]));
   for (const entry of h.entries) {
     if (entry.printer_id && !printerOptions.has(entry.printer_id))
@@ -2422,8 +2470,11 @@ function renderHistory() {
     const row = document.createElement("tr");
     const name = document.createElement("td");
     name.className = "history-name";
-    if (files) appendFilePreview(name,entry,h.entries.indexOf(entry));
-    else name.textContent = entry.name || t("Unknown file");
+    if (files) {
+      const index = h.entries.indexOf(entry);
+      appendFilePreview(name,entry,index);
+      appendFileActions(name,entry,index);
+    } else name.textContent = entry.name || t("Unknown file");
     const printer = document.createElement("td");
     printer.className = "history-meta";
     printer.textContent = files ? formatHistoryBytes(entry.size) : (entry.printer || (entry.printer_id ? t("Printer") + " #" + entry.printer_id : t("Unknown printer")));
@@ -3374,6 +3425,17 @@ function resetDevice() {
 orca.onMessage(d => {
   if (!d || typeof d !== "object") return;
   if (d.device_id && Number(d.device_id) !== Number(app.selected)) return;
+  if (d.file_delete_request !== undefined) {
+    if (!app.auth || app.historyMode !== "files" || d.file_delete_request !== app.history.request || !q("history-modal").classList.contains("open")) return;
+    app.fileDelete.pending = false;
+    const entry = app.history.entries[app.fileDelete.index];
+    if (entry) entry.can_delete = false;
+    app.fileDelete.index = null;
+    if (d.file_delete_ok) requestHistory(1);
+    app.fileDelete.notice = d.file_delete_message || "Deletion not confirmed. Refresh the list before trying again.";
+    renderHistory();
+    return;
+  }
   if (d.file_preview_request !== undefined) {
     if (app.auth && app.historyMode === "files" && d.file_preview_request === app.history.request && q("history-modal").classList.contains("open")
         && Number.isInteger(d.file_preview_index) && app.history.entries[d.file_preview_index]) {

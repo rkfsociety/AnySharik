@@ -623,6 +623,65 @@ class PluginTests(unittest.TestCase):
             fn(marker, token, urls)
             fetch.assert_called_once()
 
+    def test_cloud_delete_requires_single_valid_id_and_confirmation(self):
+        client = api.CloudApi()
+        client.request = Mock(return_value={"code": 1, "data": ""})
+        client.delete_cloud_file(42)
+        client.request.assert_called_once_with("POST", "/work/index/delFiles", {"idArr": [42]})
+        for invalid in (False, 0, -1, "42", [42]):
+            with self.assertRaises(p.CloudError):
+                client.delete_cloud_file(invalid)
+        client.request.return_value = {"code": 1, "data": None}
+        with self.assertRaises(p.CloudError):
+            client.delete_cloud_file(42)
+
+    def test_cloud_delete_only_current_confirmed_listing(self):
+        agent = self.agent
+        self.api.cloud_files.side_effect = lambda _: {"page": 2, "entries": [
+            {"name": "model.gcode", "_file_id": 42}], "has_more": False}
+        agent.load_print_history(self.page, 2, 35, "test", collection="files")
+        entry = self.page.post_message.call_args.args[0]["history"]["entries"][0]
+        self.assertNotIn("_file_id", entry)
+        self.assertTrue(entry["can_delete"])
+        agent.delete_listed_file(self.page, 35, 0, "test", False)
+        agent.delete_listed_file(self.page, 34, 0, "test", True)
+        agent.delete_listed_file(self.page, 35, 0, "wrong", True)
+        self.api.delete_cloud_file.assert_not_called()
+        agent.delete_listed_file(self.page, 35, 0, "test", True)
+        self.api.delete_cloud_file.assert_called_once_with(42)
+        self.assertTrue(self.page.post_message.call_args.args[0]["file_delete_ok"])
+        agent.delete_listed_file(self.page, 35, 0, "test", True)
+        self.api.delete_cloud_file.assert_called_once()
+
+    def test_cloud_file_id_does_not_accept_fractional_or_boolean_values(self):
+        client = api.CloudApi()
+        client.request = Mock(return_value={"data": [{"id": x} for x in
+            (True, 1.0, "1.0", "42", 43, 2**53)]})
+        self.assertEqual([x.get("_file_id") for x in client.cloud_files()["entries"]],
+                         [None, None, None, 42, 43, None])
+
+    def test_cloud_delete_stops_if_account_changes_during_recheck(self):
+        agent = self.agent
+        self.api.cloud_files.return_value = {"page": 2, "entries": [
+            {"name": "model", "_file_id": 42}], "has_more": False}
+        agent.load_print_history(self.page, 2, 35, "test", collection="files")
+        def changed(_):
+            self.state["token"] = "new"
+            return {"entries": [{"name": "model", "_file_id": 42}]}
+        self.api.cloud_files.side_effect = changed
+        agent.delete_listed_file(self.page, 35, 0, "test", True)
+        self.api.delete_cloud_file.assert_not_called()
+
+    def test_cloud_delete_rechecks_file_identity(self):
+        agent = self.agent
+        self.api.cloud_files.side_effect = [
+            {"page": 2, "entries": [{"name": "original", "_file_id": 42}], "has_more": False},
+            {"page": 2, "entries": [{"name": "different", "_file_id": 42}], "has_more": False}]
+        agent.load_print_history(self.page, 2, 35, "test", collection="files")
+        agent.delete_listed_file(self.page, 35, 0, "test", True)
+        self.api.delete_cloud_file.assert_not_called()
+        self.assertFalse(self.page.post_message.call_args.args[0]["file_delete_ok"])
+
     def test_cloud_files_survive_optional_quota_failure(self):
         self.api.cloud_files.return_value = {"page": 1, "entries": [], "has_more": False}
         self.api.cloud_storage.side_effect = p.CloudError("unavailable")
