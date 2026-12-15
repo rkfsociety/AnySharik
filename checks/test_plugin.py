@@ -564,6 +564,15 @@ class PluginTests(unittest.TestCase):
         self.assertIn('position:sticky; top:0;', html)
         self.assertIn('min(82vh,840px)', html)
 
+    def test_history_file_lookup_and_date_sort_controls(self):
+        html = p.CloudPage().get_ui()
+        self.assertIn('Find in cloud', html)
+        self.assertIn('openHistoryModal("files", name)', html)
+        self.assertIn('id="history-clear"', html)
+        self.assertIn('Newest first', html)
+        self.assertIn('Oldest first', html)
+        self.assertIn('historySortTime', html)
+
     def test_cloud_files_read_only_pagination(self):
         client = api.CloudApi()
         client.request = Mock(return_value={"data": [{"old_filename": "model.gcode",

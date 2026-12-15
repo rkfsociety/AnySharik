@@ -2342,6 +2342,7 @@ body .history-filters input:focus,body .history-filters select:focus { outline:2
       <input id="cloud-upload-input" type="file" accept=".gcode" hidden onchange="beginCloudUpload(this)">
       <button id="history-refresh" onclick="requestHistory(app.history.page)">Refresh</button>
       <span id="history-count"></span>
+      <button id="history-clear" type="button" onclick="clearHistoryFilters()">Clear filters</button>
       <span class="history-page"><span>Page</span> <b id="history-page">1</b></span>
       <button id="history-prev" onclick="requestHistory(app.history.page-1)">Previous</button>
       <button id="history-next" onclick="requestHistory(app.history.page+1)">Next</button>
@@ -2533,6 +2534,9 @@ body .history-filters input:focus,body .history-filters select:focus { outline:2
 <script>
 const q = id => document.getElementById(id);
 const ru = {
+  "Find in cloud":"Найти в облаке","Clear filters":"Сбросить фильтры",
+  "Newest first":"Сначала новые","Oldest first":"Сначала старые",
+  "Searching saved files by name. Check the file before printing.":"Поиск сохранённых файлов по имени. Проверьте файл перед печатью.",
   "Permissions":"Разрешения","Layers":"Слои","ETA":"Завершение","Print progress":"Прогресс печати",
   "Preparing file…":"Подготовка файла…","Upload G-code":"Загрузить G-code","Uploading file…":"Загрузка файла…","File uploaded to Anycubic Cloud.":"Файл загружен в Anycubic Cloud.",
   "Choose a non-empty G-code file up to 128 MiB":"Выберите непустой G-code размером до 128 МиБ",
@@ -2689,7 +2693,7 @@ function esc(v) {
   return String(v).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 }
 
-function openHistoryModal(mode="history") {
+function openHistoryModal(mode="history", search="") {
   if (!app.auth) return;
   app.historyMode = mode === "files" ? "files" : "history";
   app.cloudStorage = null;
@@ -2698,6 +2702,7 @@ function openHistoryModal(mode="history") {
   app.fileUpload = {file:null,pending:false};
   q("history-modal").classList.add("open");
   resetHistoryFilters();
+  q("history-search").value = typeof search === "string" ? search : "";
   requestHistory(1);
   q("history-search").focus();
 }
@@ -2740,6 +2745,28 @@ function resetHistoryFilters() {
   q("history-state-filter").value = "";
   q("history-format").value = "";
   q("history-sort").value = "";
+}
+function historySearchName(name) {
+  return String(name || "").trim().replace(/\.(?:gcode\.3mf|gcode|3mf)$/i,"");
+}
+function findHistoryFile(entry) {
+  if (!app.auth || collectionBusy() || !entry.name) return;
+  const name = historySearchName(entry.name);
+  if (!name) return;
+  openHistoryModal("files", name);
+  app.fileDelete.notice = "Searching saved files by name. Check the file before printing.";
+  q("history-notice").textContent = t(app.fileDelete.notice);
+}
+function historySortTime(value) {
+  const raw = String(value || "").trim();
+  if (/^\d{10}(?:\d{3})?$/.test(raw)) return Number(raw)*(raw.length===10 ? 1000 : 1);
+  if (!/^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/.test(raw)) return null;
+  const time = Date.parse(raw.replace(" ","T"));
+  return Number.isFinite(time) ? time : null;
+}
+function clearHistoryFilters() {
+  resetHistoryFilters();
+  renderHistory();
 }
 function historyOptions(select, options, fallback) {
   const previous = select.value;
@@ -2955,7 +2982,7 @@ function renderHistory() {
   historyOptions(q("history-state-filter"), ["Completed","Stopped","Printing","Paused","Unknown"].map(v=>[v,t(v)]), "All statuses");
   const formats = [...new Set(h.entries.map(e=>String(e.format || "").toLowerCase()).filter(Boolean))].sort();
   historyOptions(q("history-format"), formats.map(v=>[v,v.toUpperCase()]), "All formats");
-  historyOptions(q("history-sort"), [["name",t("Name A–Z")], ...(files ? [["size",t("Largest first")]] : [])], "Cloud order");
+  historyOptions(q("history-sort"), [["name",t("Name A–Z")],["newest",t("Newest first")],["oldest",t("Oldest first")], ...(files ? [["size",t("Largest first")]] : [])], "Cloud order");
   const search = q("history-search").value.trim().toLocaleLowerCase();
   const printerFilter = q("history-printer").value, statusFilter = q("history-state-filter").value;
   const entries = h.entries.filter(entry =>
@@ -2965,6 +2992,13 @@ function renderHistory() {
   const sort = q("history-sort").value;
   if (sort === "name") entries.sort((a,b)=>String(a.name || "").localeCompare(String(b.name || ""),russian?"ru":"en",{numeric:true}));
   if (files && sort === "size") entries.sort((a,b)=>(b.size ?? -1)-(a.size ?? -1));
+  if (sort === "newest" || sort === "oldest") entries.sort((a,b)=>{
+    const x = historySortTime(a.created), y = historySortTime(b.created);
+    if (x === null) return y === null ? 0 : 1;
+    if (y === null) return -1;
+    return sort === "newest" ? y-x : x-y;
+  });
+  q("history-clear").disabled = collectionBusy();
   q("history-count").textContent = h.loading || h.error ? "" : t("Shown") + ": " + entries.length + " / " + h.entries.length;
   const list = q("history-list");
   list.replaceChildren();
@@ -2984,7 +3018,19 @@ function renderHistory() {
     if (files) {
       const index = h.entries.indexOf(entry);
       appendFileActions(appendFilePreview(name,entry,index),entry,index);
-    } else name.textContent = entry.name || t("Unknown file");
+    } else {
+      name.textContent = entry.name || t("Unknown file");
+      if (entry.name && (entry.state === "Completed" || entry.state === "Stopped")) {
+        const actions = document.createElement("div"), find = document.createElement("button");
+        actions.className = "history-file-actions";
+        find.type = "button";
+        find.textContent = t("Find in cloud");
+        find.disabled = collectionBusy();
+        find.onclick = ()=>findHistoryFile(entry);
+        actions.append(find);
+        name.append(actions);
+      }
+    }
     const printer = document.createElement("td");
     printer.className = "history-meta";
     printer.textContent = files ? formatHistoryBytes(entry.size) : (entry.printer || (entry.printer_id ? t("Printer") + " #" + entry.printer_id : t("Unknown printer")));
