@@ -7,7 +7,7 @@
 # name = "AnySharik"
 # description = "Anycubic Cloud printer control, printing and telemetry. Full access in plugin Permissions recommended for stable operation."
 # author = "AnySharik"
-# version = "0.3.64"
+# version = "0.3.65"
 # ///
 from __future__ import annotations
 
@@ -413,7 +413,7 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
         return "AnySharik printer agent"
 
     def get_agent_info(self):
-        return orca.printer_agent.AgentInfo(AGENT_ID, "AnySharik", "0.3.64", "Anycubic Cloud")
+        return orca.printer_agent.AgentInfo(AGENT_ID, "AnySharik", "0.3.65", "Anycubic Cloud")
 
     def _post(self, page, payload):
         if not self._closed.is_set() and page is not None:

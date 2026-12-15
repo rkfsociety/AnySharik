@@ -940,6 +940,14 @@ class PluginTests(unittest.TestCase):
         self.assertIn('id="account-profile-email"', ui)
         self.assertIn('class="permission-note"', ui)
 
+    def test_equipment_visuals_use_safe_colors_and_camera_states(self):
+        ui = p.CloudPage().get_ui()
+        self.assertIn("function safeSpoolColor(value)", ui)
+        self.assertIn('class="camera-connecting-hint" role="status"', ui)
+        self.assertIn('class="slot-color" aria-hidden="true"', ui)
+        self.assertIn("camera-stage.connecting:has(video[hidden])", ui)
+        self.assertIn("drying-active", ui)
+
     def test_axis_grid_and_current_material_swatch(self):
         ui = p.CloudPage().get_ui()
         self.assertIn("grid-area:1/2", ui)

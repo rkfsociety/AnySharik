@@ -1939,6 +1939,39 @@ body .history-filters input:focus,body .history-filters select:focus { outline:2
   .job-stat { padding:7px 5px; }
   #card-materials:not(.external) .ace-tray { grid-template-columns:repeat(2,minmax(0,1fr)); }
 }
+/* Equipment illustrations and material indicators share the existing theme. */
+.card-info .device-preview { position:relative; isolation:isolate; padding:8px; background:radial-gradient(ellipse at 50% 65%,var(--accent-soft),transparent 72%); border-radius:var(--radius-lg); }
+.card-info .device-preview svg { filter:drop-shadow(0 6px 5px #00000028); }
+.card-info .device-kv { gap:8px 12px; }
+.card-info .device-name { font-weight:650; }
+.card-info .device-slide-nav { border:1px solid var(--panel-edge); }
+.spool-drum:not(.empty) { border-block:0; border-radius:12% / 8%; background:linear-gradient(180deg,#0007 0%,#ffffff25 12%,transparent 35%,#0002 70%,#0009 100%),repeating-linear-gradient(90deg,#ffffff22 0 1px,#00000026 1px 2px,transparent 2px 3px),var(--spool-color,#28302A); box-shadow:inset 0 1px #ffffff30,0 6px 10px #00000028; }
+.spool-drum:not(.empty)::before,.spool-drum:not(.empty)::after { inset:-3px auto -3px 0; width:17%; border-radius:40% / 9%; background:linear-gradient(180deg,#81909d,#d0dbe2 14%,#748391 42%,#455461 82%,#26323c); box-shadow:inset 1px 0 #ffffff60,1px 0 3px #00000040; }
+.spool-drum:not(.empty)::after { left:auto; right:0; }
+#card-materials:not(.external) .spool-slot { justify-content:flex-start; padding:10px 4px; gap:9px; }
+#card-materials:not(.external) .spool-num { align-self:flex-start; margin-left:5px; background:var(--surface); color:var(--fg); font-weight:700; }
+#card-materials:not(.external) .spool-drum { width:clamp(36px,3vw,64px); height:auto; aspect-ratio:3/4; margin-top:4px; }
+#card-materials:not(.external) .spool-type { font-size:clamp(12px,.85vw,16px); }
+#card-materials:not(.external) .slot-empty { background:var(--surface); border-style:dashed; }
+#card-materials .slot-color { display:flex; flex-wrap:wrap; justify-content:center; align-items:center; gap:4px; min-height:16px; max-width:100%; color:var(--muted); font:10px/1.35 var(--font); font-variant-numeric:tabular-nums; }
+#card-materials .slot-color > span:first-child { width:9px; height:9px; flex:none; border-radius:50%; border:1px solid var(--border-strong); }
+#card-materials .slot-color > span:last-child { overflow-wrap:anywhere; }
+#card-materials .drying-sep { border-top:1px solid var(--panel-edge); padding:10px 0 0; }
+#card-materials .drying-row { font-size:13px; font-weight:550; }
+#card-materials .dry-chip { font-size:12px; }
+#card-materials .drying-active .dry-chip { background:color-mix(in srgb,var(--warn) 19%,transparent); border:1px solid color-mix(in srgb,var(--warn) 35%,transparent); }
+#card-materials.external .spool-slot { gap:6px clamp(14px,1.8vw,40px); }
+.camera-stage:has(video[hidden]) { background:radial-gradient(ellipse at 50% 45%,#29434475,transparent 66%),repeating-linear-gradient(0deg,#ffffff06 0 1px,transparent 1px 28px),repeating-linear-gradient(90deg,#ffffff06 0 1px,transparent 1px 28px),#151c20; }
+.camera-stage:has(video[hidden])::before { width:clamp(60px,4.2vw,96px); height:clamp(60px,4.2vw,96px); border:1px solid #8ca5b638; border-radius:18px; background-size:50%; background-color:#203039; transform:translateY(-35%); }
+.camera-stage.connecting:has(video[hidden])::before { width:38px; height:38px; background:none; border:3px solid #ffffff25; border-top-color:#6adac4; border-radius:50%; animation:camera-wait 1s linear infinite; }
+@keyframes camera-wait { from { transform:translateY(-35%) rotate(0deg); } to { transform:translateY(-35%) rotate(360deg); } }
+.camera-hint,.camera-connecting-hint { position:absolute; top:calc(50% + 24px); left:50%; transform:translateX(-50%); color:#c1d0d9; font-size:clamp(12px,.8vw,16px); text-align:center; width:90%; white-space:normal; }
+.camera-connecting-hint { display:none; }
+.camera-stage.connecting:has(video[hidden]) .camera-connecting-hint { display:block; }
+#camera-button.cam-overlay { width:46px; height:46px; border:1px solid #ffffff26; }
+#camera-button.cam-overlay.stop { background:#b82e40; }
+.camera-fullscreen { width:46px; height:46px; border:1px solid #ffffff26; background:#202b33dd; }
+@media(prefers-reduced-motion:reduce) { .camera-stage.connecting:has(video[hidden])::before { animation:none; } }
 </style>
 </head>
 <body>
@@ -2203,6 +2236,7 @@ body .history-filters input:focus,body .history-filters select:focus { outline:2
         <div class="camera-stage">
           <video id="camera-video" playsinline autoplay muted hidden></video>
           <span class="camera-hint">Press ▶ to start</span>
+          <span class="camera-connecting-hint" role="status">Connecting</span>
           <button id="camera-button" class="cam-overlay" onclick="toggleCamera()" title="Start camera">Start camera</button>
           <button class="camera-fullscreen" onclick="toggleCameraFullscreen()" title="Fullscreen" aria-label="Fullscreen">⛶</button>
         </div>
@@ -3175,6 +3209,9 @@ function setMaterialTab(btn, tab) {
   renderMaterials();
 }
 
+function safeSpoolColor(value) {
+  return typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value) ? value.toUpperCase() : "#28302A";
+}
 function renderMaterials() {
   const tray = q("ace-tray");
   if (!tray) return;
@@ -3188,12 +3225,14 @@ function renderMaterials() {
   if (!hasAce) {
     const ext = app.externalSpool || { type: "Empty", color: "" };
     const empty = !ext.type || ext.type === "Empty";
-    const style = empty ? "" : `style="--spool-color:${esc(ext.color || "#28302A")}"`;
+    const color = safeSpoolColor(ext.color);
+    const style = empty ? "" : `style="--spool-color:${color}"`;
     tray.innerHTML = `<button class="spool-slot" ${chosen?.online ? "" : "disabled"} onclick="openMaterialModal(-1)" title="External spool">
       <div class="spool-drum ${empty ? "empty" : ""}" ${style}></div>
       <span class="spool-type">${esc(empty ? t("Empty") : ext.type)}</span>
       <span class="external-label">${t("External spool")}</span>
     </button>`;
+    q("drying-section").classList.remove("drying-active");
     q("drying-section").style.display = "none";
     q("ace-temp").textContent = "--";
     return;
@@ -3204,13 +3243,16 @@ function renderMaterials() {
   q("ace-temp").textContent = aceTempText;
   tray.innerHTML = app.slots.map((s, idx) => {
     const empty = !s.type || s.type === "Empty";
-    const style = empty ? "" : `style="--spool-color:${esc(s.color || "#28302A")}"`;
+    const color = safeSpoolColor(s.color);
+    const style = empty ? "" : `style="--spool-color:${color}"`;
     return `<button class="spool-slot ${empty ? "slot-empty" : ""}" ${chosen?.online ? "" : "disabled"} onclick="openMaterialModal(${idx})" title="Configure slot ${idx + 1}">
       <span class="spool-num">${idx + 1}</span>
       <div class="spool-drum ${empty ? "empty" : ""}" ${style}></div>
       <span class="spool-type">${esc(empty ? t("Empty") : s.type)}</span>
+      <span class="slot-color" aria-hidden="true">${empty ? "" : `<span style="background:${color}"></span><span>${color}</span>`}</span>
     </button>`;
   }).join("");
+  q("drying-section").classList.toggle("drying-active", !!app.drying.on);
   q("dry-switch").classList.toggle("on", !!app.drying.on);
   q("dry-chip").textContent = aceTempText;
   q("dry-summary").style.display = app.drying.on ? "flex" : "none";
@@ -3288,7 +3330,7 @@ function updateMaterialDraft() {
   const empty = type === "Empty";
   const drum = q("mat-preview-drum");
   drum.classList.toggle("empty", empty);
-  drum.style.setProperty("--spool-color", app.draftColor || "#28302A");
+  drum.style.setProperty("--spool-color", safeSpoolColor(app.draftColor));
   q("mat-preview-type").textContent = type;
   q("mat-preview-hex").textContent = empty ? "-" : app.draftColor;
 }
