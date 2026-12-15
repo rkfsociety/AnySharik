@@ -315,6 +315,25 @@ class PluginTests(unittest.TestCase):
         self.agent.poll_status_for_page(self.page, periodic=True)
         self.assertEqual(self.api.status.call_count, 2)
 
+    def test_http_poll_backoff_and_manual_recovery(self):
+        agent = self.agent
+        self.api.status.side_effect = p.CloudError("temporary network failure")
+        with patch.object(p.time, "monotonic", return_value=100) as clock:
+            agent.poll_status_for_page(self.page, periodic=True)
+            self.assertEqual(agent._poll_retry_at, 105)
+            clock.return_value = 101
+            agent.poll_status_for_page(self.page, periodic=True)
+            self.api.status.assert_called_once()
+            clock.return_value = 105
+            agent.poll_status_for_page(self.page, periodic=True)
+            self.assertEqual(agent._poll_retry_at, 115)
+            self.assertEqual(self.api.status.call_count, 2)
+            self.api.status.side_effect = None
+            self.api.status.return_value = {"device_status": 1}
+            agent.poll_status_for_page(self.page)
+            self.assertEqual(agent._poll_failures, 0)
+            self.assertEqual(agent._poll_retry_at, 0)
+
     def test_queued_poll_coalesces(self):
         page = p.CloudPage()
         page.post_message = Mock()
@@ -356,6 +375,24 @@ class PluginTests(unittest.TestCase):
                 with self.assertRaises(OSError):
                     storage.save_state({})
             self.assertEqual(storage.load_state(), self.state)
+
+    def test_session_cache_returns_copies_and_detects_external_replacement(self):
+        path = self.path.with_name("state.json")
+        with patch.object(storage, "STATE_FILE", path), patch.object(storage, "ROOT", path.parent), \
+                patch.object(storage.sys, "platform", "linux"), patch.object(storage, "_volatile_token", ""), \
+                patch.object(storage, "_state_cache", None), patch.object(storage, "_read", wraps=storage._read) as read:
+            storage.save_state(self.state)
+            first = storage.load_state()
+            first["printer_id"] = 99
+            self.assertEqual(storage.load_state(), self.state)
+            read.assert_called_once_with(path)
+            replacement = path.with_suffix(".tmp")
+            replacement.write_text(json.dumps({"email": "fake", "printer_id": 2}))
+            os.replace(replacement, path)
+            self.assertEqual(storage.load_state()["printer_id"], 2)
+            self.assertEqual(read.call_count, 2)
+            storage.save_state({"token": "", "email": "", "printer_id": 0})
+            self.assertEqual(storage.load_state()["token"], "")
 
     def test_nonwindows_plaintext_session_is_discarded_then_kept_in_memory(self):
         path = self.path.with_name("state.json")

@@ -94,7 +94,7 @@ class CameraSessions:
 
     async def _shutdown(self):
         try:
-            await self._close()
+            await self._close(None)
         finally:
             if self._http is not None:
                 await self._http.close()

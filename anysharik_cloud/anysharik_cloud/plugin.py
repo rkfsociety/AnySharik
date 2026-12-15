@@ -7,7 +7,7 @@
 # name = "AnySharik"
 # description = "Anycubic Cloud printer control, printing and telemetry"
 # author = "AnySharik"
-# version = "0.3.52"
+# version = "0.3.53"
 # ///
 from __future__ import annotations
 
@@ -380,13 +380,15 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
         self._poll_worker = ThreadPoolExecutor(max_workers=1)
         self._last_mqtt = None
         self._last_http = None
+        self._poll_failures = 0
+        self._poll_retry_at = 0.0
         _agent = self
 
     def get_name(self):
         return "AnySharik printer agent"
 
     def get_agent_info(self):
-        return orca.printer_agent.AgentInfo(AGENT_ID, "AnySharik", "0.3.52", "Anycubic Cloud")
+        return orca.printer_agent.AgentInfo(AGENT_ID, "AnySharik", "0.3.53", "Anycubic Cloud")
 
     def _post(self, page, payload):
         if not self._closed.is_set() and page is not None:
@@ -546,6 +548,8 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
         with self._lock:
             old, self.mqtt = self.mqtt, None
             self._last_mqtt = self._last_http = None
+            self._poll_failures = 0
+            self._poll_retry_at = 0.0
             self._mqtt_fields.clear()
             if old:
                 old.stop()
@@ -729,6 +733,8 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
                 if self._closed.is_set() or selected_id != self.selected or token != load_state().get("token"):
                     return
                 self._last_http = time.monotonic()
+                self._poll_failures = 0
+                self._poll_retry_at = 0.0
                 self._status_cache[selected_id] = (self._last_http, raw_status)
                 payload["status"] = self._page_status(selected_id, raw_status)
                 payload.update(self._transport(raw_status))
@@ -792,6 +798,8 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
         if not token or not pid:
             return
         now = time.monotonic()
+        if periodic and now < self._poll_retry_at:
+            return
         if periodic and self._last_http is not None:
             live = self._last_mqtt is not None and now - self._last_mqtt < 15
             if now - self._last_http < (60 if live else 4):
@@ -803,6 +811,8 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
                 if self._closed.is_set() or pid != self.selected or token != load_state().get("token"):
                     return
                 self._last_http = time.monotonic()
+                self._poll_failures = 0
+                self._poll_retry_at = 0.0
                 # HTTP is authoritative for job identity and lifecycle. Preserve only
                 # newer MQTT device measurements, never an old job's progress.
                 newer = {key: value for key, (stamp, value) in self._mqtt_fields.items()
@@ -816,6 +826,12 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
                 self._post(page, {"status": status, "device_id": pid,
                                    **self._transport(raw_status)})
         except CloudError as exc:
+            with self._lock:
+                if self._closed.is_set() or pid != self.selected or token != load_state().get("token"):
+                    return
+                if not isinstance(exc, AuthError):
+                    self._poll_failures = min(self._poll_failures + 1, 5)
+                    self._poll_retry_at = time.monotonic() + min(60, 5 * 2 ** (self._poll_failures - 1))
             self._handle_failure(page, token, exc)
 
     def control(self, action, page=None, target=None):

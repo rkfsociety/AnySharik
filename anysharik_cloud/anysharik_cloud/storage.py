@@ -11,6 +11,16 @@ from pathlib import Path
 
 _lock = threading.RLock()
 _volatile_token = ""
+_state_cache = None
+
+
+def _state_stamp():
+    try:
+        info = STATE_FILE.stat()
+    except OSError:
+        return None
+    return (STATE_FILE, sys.platform, info.st_dev, info.st_ino, info.st_size,
+            info.st_mtime_ns, info.st_ctime_ns)
 
 
 def _dpapi(value, decrypt=False):
@@ -86,7 +96,15 @@ def _read(path):
 
 
 def load_state():
+    global _state_cache
     with _lock:
+        stamp = _state_stamp()
+        if stamp is not None and _state_cache is not None and _state_cache[0] == stamp:
+            state = _state_cache[1].copy()
+            if sys.platform != "win32":
+                state["token"] = _volatile_token
+            return state
+        _state_cache = None
         for path in dict.fromkeys([STATE_FILE, *_legacy_state_paths(ROOT)]):
             record = _read(path)
             if record is None:
@@ -103,6 +121,10 @@ def load_state():
                         path.unlink(missing_ok=True)
                     except OSError:
                         logging.warning("Cannot remove legacy session after migration")
+            # Only cache a validated current file; failed reads and legacy paths
+            # remain eligible for recovery. Do not cache a concurrently replaced file.
+            if path == STATE_FILE and state and stamp is not None and stamp == _state_stamp():
+                _state_cache = (stamp, state.copy())
             if sys.platform != "win32":
                 state["token"] = _volatile_token
             return state
@@ -111,7 +133,7 @@ def load_state():
 
 
 def save_state(state):
-    global _volatile_token
+    global _volatile_token, _state_cache
     with _lock:
         data = dict(state)
         token = str(data.pop("token", "") or "")
@@ -128,5 +150,7 @@ def save_state(state):
             os.replace(path, STATE_FILE)
             if sys.platform != "win32":
                 _volatile_token = volatile_token
+            # Reload once after each write to validate the persisted representation.
+            _state_cache = None
         finally:
             path.unlink(missing_ok=True)
