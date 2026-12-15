@@ -1555,16 +1555,34 @@ button.danger.armed {
   .job-body:has(.ready) .job-meta {gap:12px}
   .job-body:has(.ready) .ring-wrap, .job-body .ready .ring {width:clamp(180px,8vw,240px);height:auto;aspect-ratio:1}
 }
-.history-toolbar { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-bottom:12px; }
-.history-toolbar .history-page { margin-inline:auto; color:var(--muted); }
-.history-list { display:grid; gap:6px; min-height:80px; }
-.history-entry { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:4px 12px; padding:10px; border:1px solid var(--border); border-radius:8px; background:var(--surface); }
-.history-name { overflow-wrap:anywhere; font-weight:600; }
-.history-meta { grid-column:1/-1; display:flex; flex-wrap:wrap; gap:4px 14px; color:var(--muted); font-size:12px; overflow-wrap:anywhere; }
-.history-state { align-self:start; font-size:12px; color:var(--muted); }
+#history-modal .modal { max-width:1100px; width:min(94vw,1100px); height:min(76vh,760px); max-height:calc(100vh - 32px); display:flex; flex-direction:column; overflow:hidden; padding:20px; }
+#history-modal .modal-head { flex:none; margin-bottom:6px; }
+#history-modal .modal-head h2 { font-size:20px; }
+#history-modal .modal-head .banner-close { font-size:22px; min-width:32px; min-height:32px; }
+#history-modal p { flex:none; margin-bottom:12px; }
+.history-filters { display:flex; gap:10px; flex-wrap:wrap; align-items:end; margin-bottom:12px; flex:none; }
+.history-filters label { flex:1 1 150px; display:grid; gap:4px; color:var(--muted); font-size:12px; min-width:0; }
+.history-filters input,.history-filters select { width:100%; min-width:0; padding:8px; border:1px solid var(--border); border-radius:7px; color:var(--fg); background:var(--surface); font:inherit; }
+.history-scroll { flex:1; min-height:0; overflow:auto; border:1px solid var(--border); border-radius:8px; background:var(--surface); }
+.history-table { width:100%; min-width:560px; table-layout:fixed; border-collapse:separate; border-spacing:0; text-align:left; }
+.history-table th { position:sticky; top:0; z-index:1; padding:12px; background:var(--surface-2); color:var(--muted); font-weight:600; font-size:12px; }
+.history-table td { padding:11px 12px; border-top:1px solid var(--border); vertical-align:middle; overflow-wrap:anywhere; }
+.history-table tr:hover td { background:var(--surface-2); }
+.history-name { font-weight:600; }
+.history-meta { color:var(--muted); font-size:12px; }
+.history-state { display:inline-block; padding:4px 8px; border:1px solid var(--border); border-radius:6px; font-size:12px; color:var(--muted); }
 .history-state.completed { color:var(--ok); }
 .history-state.stopped { color:var(--danger); }
 .history-state.printing,.history-state.paused { color:var(--accent); }
+.history-toolbar { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-top:12px; flex:none; }
+.history-toolbar .history-page { margin-inline:auto; color:var(--muted); }
+#history-count { color:var(--muted); font-size:12px; }
+@media(max-width:600px) {
+  #history-modal .modal { width:100%; height:calc(100vh - 32px); padding:12px; }
+  .history-filters { gap:6px; }
+  .history-filters label { flex-basis:100px; }
+  .history-table th,.history-table td { padding:8px; }
+}
 </style>
 </head>
 <body>
@@ -1889,14 +1907,26 @@ button.danger.armed {
       <h2 id="history-title">Print history</h2>
       <button class="banner-close" onclick="closeHistoryModal()" title="Close">&times;</button>
     </div>
-    <p>Print jobs in your Anycubic Cloud account.</p>
+    <p>Print jobs in your Anycubic Cloud account. Filters apply to the current page.</p>
+    <div class="history-filters">
+      <label><span>Search by name</span><input id="history-search" type="search" oninput="renderHistory()"></label>
+      <label><span>Printer</span><select id="history-printer" onchange="renderHistory()"></select></label>
+      <label><span>Status</span><select id="history-state-filter" onchange="renderHistory()"></select></label>
+    </div>
+    <div class="history-scroll" id="history-scroll">
+      <table class="history-table">
+        <colgroup><col style="width:40%"><col style="width:22%"><col style="width:23%"><col style="width:15%"></colgroup>
+        <thead><tr><th>File name</th><th>Printer</th><th>Created</th><th>Status</th></tr></thead>
+        <tbody id="history-list" aria-live="polite"></tbody>
+      </table>
+    </div>
     <div class="history-toolbar">
       <button id="history-refresh" onclick="requestHistory(app.history.page)">Refresh</button>
+      <span id="history-count"></span>
       <span class="history-page"><span>Page</span> <b id="history-page">1</b></span>
       <button id="history-prev" onclick="requestHistory(app.history.page-1)">Previous</button>
       <button id="history-next" onclick="requestHistory(app.history.page+1)">Next</button>
     </div>
-    <div id="history-list" class="history-list" aria-live="polite"></div>
   </div>
 </div>
 
@@ -2071,7 +2101,9 @@ button.danger.armed {
 <script>
 const q = id => document.getElementById(id);
 const ru = {
-  "Print history":"История печати","Print jobs in your Anycubic Cloud account.":"Задания печати вашего аккаунта Anycubic Cloud.",
+  "Print history":"История печати","Print jobs in your Anycubic Cloud account. Filters apply to the current page.":"Задания аккаунта Anycubic Cloud. Фильтры действуют на текущую страницу.",
+  "Search by name":"Поиск по названию","All printers":"Все принтеры","All statuses":"Все статусы","File name":"Имя файла","Created":"Дата создания","Status":"Статус",
+  "No matching jobs":"Нет подходящих заданий","Shown":"Показано",
   "Refresh":"Обновить","Page":"Страница","Previous":"Назад","Next":"Далее",
   "Loading print history…":"Загрузка истории печати…","No print jobs on this page.":"На этой странице нет заданий.",
   "Unable to load print history":"Не удалось загрузить историю печати","Unknown":"Неизвестно",
@@ -2146,7 +2178,7 @@ function translateLabels() {
   const walk = document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT);
   while (walk.nextNode()) {
     const node = walk.currentNode, label = node.data.trim();
-    if (!label || !Object.hasOwn(labels,label) || node.parentElement.closest("script,.printer-name,.printer-model,#printer-title,#job-file,#info-name,#auth-label,#move-title,#history-list")) continue;
+    if (!label || !Object.hasOwn(labels,label) || node.parentElement.closest("script,.printer-name,.printer-model,#printer-title,#job-file,#info-name,#auth-label,#move-title,#history-list,#history-count,#history-printer,#history-state-filter")) continue;
     if (russian) originalLabels.set(node, label);
     const original = originalLabels.get(node);
     const translated = !russian && ru[original] === label ? original : labels[label];
@@ -2201,17 +2233,21 @@ function esc(v) {
 function openHistoryModal() {
   if (!app.auth) return;
   q("history-modal").classList.add("open");
+  resetHistoryFilters();
   requestHistory(1);
+  q("history-search").focus();
 }
 function closeHistoryModal() {
   q("history-modal").classList.remove("open");
   const request = app.history.request + 1;
   app.history = { request, page: 1, entries: [], loading: false, error: false, hasMore: false };
+  resetHistoryFilters();
   renderHistory();
 }
 function requestHistory(page) {
   if (!app.auth || !Number.isInteger(page) || page < 1 || page > 10000) return;
   app.history = {request:app.history.request+1, page, entries:[], loading:true, error:false, hasMore:false};
+  q("history-scroll").scrollTop = 0;
   renderHistory();
   orca.postMessage({action:"history", page, request_id:app.history.request});
 }
@@ -2221,39 +2257,68 @@ function historyDate(value) {
   const date = new Date(Number(raw)*(raw.length===10 ? 1000 : 1));
   return Number.isNaN(date.getTime()) ? raw : date.toLocaleString(russian ? "ru-RU" : "en");
 }
+function resetHistoryFilters() {
+  q("history-search").value = "";
+  q("history-printer").value = "";
+  q("history-state-filter").value = "";
+}
+function historyOptions(select, options, fallback) {
+  const previous = select.value;
+  select.replaceChildren();
+  select.add(new Option(t(fallback),""));
+  for (const [value,label] of options) select.add(new Option(label,value));
+  if (previous && !options.some(([value]) => value === previous))
+    select.add(new Option(previous,previous));
+  select.value = previous;
+}
 function renderHistory() {
   const h = app.history;
   q("history-page").textContent = h.page;
   q("history-refresh").disabled = h.loading;
   q("history-prev").disabled = h.loading || h.page <= 1;
   q("history-next").disabled = h.loading || !h.hasMore;
+  const printerOptions = new Map(app.printers.map(p => [String(p.id), String(p.name || p.id)]));
+  for (const entry of h.entries) {
+    if (entry.printer_id && !printerOptions.has(entry.printer_id))
+      printerOptions.set(entry.printer_id, entry.printer || t("Printer") + " #" + entry.printer_id);
+  }
+  historyOptions(q("history-printer"), [...printerOptions], "All printers");
+  historyOptions(q("history-state-filter"), ["Completed","Stopped","Printing","Paused","Unknown"].map(v=>[v,t(v)]), "All statuses");
+  const search = q("history-search").value.trim().toLocaleLowerCase();
+  const printerFilter = q("history-printer").value, statusFilter = q("history-state-filter").value;
+  const entries = h.entries.filter(entry =>
+    (!search || String(entry.name || "").toLocaleLowerCase().includes(search)) &&
+    (!printerFilter || entry.printer_id === printerFilter) &&
+    (!statusFilter || entry.state === statusFilter));
+  q("history-count").textContent = h.loading || h.error ? "" : t("Shown") + ": " + entries.length + " / " + h.entries.length;
   const list = q("history-list");
   list.replaceChildren();
-  if (h.loading || h.error || !h.entries.length) {
-    const empty = document.createElement("div");
+  if (h.loading || h.error || !entries.length) {
+    const row = document.createElement("tr"), empty = document.createElement("td");
+    empty.colSpan = 4;
     empty.className = "empty-box";
-    empty.textContent = t(h.loading ? "Loading print history…" : h.error ? "Unable to load print history" : "No print jobs on this page.");
-    list.append(empty);
+    empty.textContent = t(h.loading ? "Loading print history…" : h.error ? "Unable to load print history" : h.entries.length ? "No matching jobs" : "No print jobs on this page.");
+    row.append(empty);
+    list.append(row);
     return;
   }
-  for (const entry of h.entries) {
-    const row = document.createElement("div");
-    row.className = "history-entry";
-    const name = document.createElement("div");
+  for (const entry of entries) {
+    const row = document.createElement("tr");
+    const name = document.createElement("td");
     name.className = "history-name";
     name.textContent = entry.name || t("Unknown file");
-    const state = document.createElement("span");
+    const printer = document.createElement("td");
+    printer.className = "history-meta";
+    printer.textContent = entry.printer || (entry.printer_id ? t("Printer") + " #" + entry.printer_id : t("Unknown printer"));
+    const date = document.createElement("td");
+    date.className = "history-meta";
+    date.textContent = historyDate(entry.created);
+    const cell = document.createElement("td"), state = document.createElement("span");
     const status = ["Completed","Stopped","Printing","Paused"].includes(entry.state) ? entry.state : "Unknown";
     state.className = "history-state " + status.toLowerCase();
     state.textContent = t(status);
-    const meta = document.createElement("div");
-    meta.className = "history-meta";
-    const printer = document.createElement("span");
-    printer.textContent = entry.printer || (entry.printer_id ? t("Printer") + " #" + entry.printer_id : t("Unknown printer"));
-    const date = document.createElement("span");
-    date.textContent = historyDate(entry.created);
-    meta.append(printer,date);
-    row.append(name,state,meta);
+    cell.append(state);
+    row.append(name,printer,date,cell);
     list.append(row);
   }
 }

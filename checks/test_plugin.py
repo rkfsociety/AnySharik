@@ -554,6 +554,16 @@ class PluginTests(unittest.TestCase):
         self.assertEqual(snapshot["parameter"]["curr_nozzle_temp"], 215)
         self.assertEqual(self.page.post_message.call_args.args[0]["status"]["state"], "Preparing")
 
+    def test_history_has_separate_scroll_and_page_filters(self):
+        html = p.CloudPage().get_ui()
+        self.assertIn('id="history-scroll"', html)
+        self.assertIn('id="history-search"', html)
+        self.assertIn('id="history-printer"', html)
+        self.assertIn('id="history-state-filter"', html)
+        self.assertIn('Filters apply to the current page.', html)
+        self.assertIn('position:sticky; top:0;', html)
+        self.assertIn('height:min(76vh,760px)', html)
+
     def test_history_pagination_and_safe_projection(self):
         client = api.CloudApi()
         job = {"id": 5, "printer_id": 1, "gcode_name": "model.gcode", "print_status": 2,
