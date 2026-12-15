@@ -1710,7 +1710,7 @@ button.danger.armed:hover:not(:disabled) {
   border-radius: var(--radius-sm);
 }
 #history-notice:empty { display:none; }
-#cloud-upload-button[hidden],#cloud-upload-input[hidden] { display:none; }
+#cloud-upload-button[hidden],#cloud-upload-input[hidden],#history-search-all[hidden],#history-page-label[hidden] { display:none; }
 .history-print-confirm { flex-basis:100%; display:flex; align-items:flex-start; gap:6px; font-size:12px;
   color: var(--fg); 
   background: var(--accent-soft);
@@ -2324,7 +2324,8 @@ body .history-filters input:focus,body .history-filters select:focus { outline:2
       <div id="history-storage-track" class="history-storage-track" role="progressbar" aria-label="Cloud storage" aria-valuemin="0" aria-valuemax="100"><div id="history-storage-fill" class="history-storage-fill"></div></div>
     </div>
     <div class="history-filters">
-      <label><span>Search by name</span><input id="history-search" type="search" oninput="renderHistory()"></label>
+      <label><span>Search by name</span><input id="history-search" type="search" maxlength="512" oninput="renderHistory()" onkeydown="if(event.key==='Enter' && app.historyMode==='files'){event.preventDefault();searchAllCloudFiles();}"></label>
+      <button id="history-search-all" type="button" onclick="searchAllCloudFiles()">Search all cloud files</button>
       <label id="history-printer-filter"><span>Printer</span><select id="history-printer" onchange="renderHistory()"></select></label>
       <label id="history-status-filter"><span>Status</span><select id="history-state-filter" onchange="renderHistory()"></select></label>
       <label id="history-format-filter"><span>Format</span><select id="history-format" onchange="renderHistory()"></select></label>
@@ -2344,7 +2345,7 @@ body .history-filters input:focus,body .history-filters select:focus { outline:2
       <button id="history-refresh" onclick="requestHistory(app.history.page)">Refresh</button>
       <span id="history-count"></span>
       <button id="history-clear" type="button" onclick="clearHistoryFilters()">Clear filters</button>
-      <span class="history-page"><span>Page</span> <b id="history-page">1</b></span>
+      <span class="history-page" id="history-page-label"><span>Page</span> <b id="history-page">1</b></span>
       <button id="history-prev" onclick="requestHistory(app.history.page-1)">Previous</button>
       <button id="history-next" onclick="requestHistory(app.history.page+1)">Next</button>
     </div>
@@ -2535,6 +2536,11 @@ body .history-filters input:focus,body .history-filters select:focus { outline:2
 <script>
 const q = id => document.getElementById(id);
 const ru = {
+  "Search all cloud files":"Поиск по всему облаку",
+  "Search results across cloud pages. Check the file before printing.":"Результаты поиска по страницам облака. Проверьте файл перед печатью.",
+  "Search limit reached. Results may be incomplete. Use a more specific name or browse cloud pages.":"Достигнут лимит поиска. Результаты могут быть неполными. Уточните имя или просмотрите страницы облака.",
+  "No matching files in cloud search":"В результатах поиска нет подходящих файлов",
+  "Cloud files in your Anycubic account. Use Search all cloud files to search beyond the current page.":"Облачные файлы аккаунта Anycubic. Для поиска за пределами текущей страницы нажмите «Поиск по всему облаку».",
   "Cannot verify printer status. File deletion blocked.":"Не удалось проверить состояние принтеров. Удаление файла заблокировано.",
   "This file is used by an active print. File deletion blocked.":"Файл используется активным заданием. Удаление заблокировано.",
   "Cloud file deletion is in progress. Please retry.":"Выполняется удаление облачного файла. Повторите попытку.",
@@ -2707,7 +2713,7 @@ function openHistoryModal(mode="history", search="") {
   q("history-modal").classList.add("open");
   resetHistoryFilters();
   q("history-search").value = typeof search === "string" ? search : "";
-  requestHistory(1);
+  requestHistory(1, app.historyMode === "files" ? q("history-search").value.trim() : "");
   q("history-search").focus();
 }
 function closeHistoryModal() {
@@ -2726,16 +2732,23 @@ function closeHistoryModal() {
 function collectionBusy() {
   return app.fileDelete.pending || app.filePrint.pending || app.fileUpload.pending;
 }
-function requestHistory(page) {
+function searchAllCloudFiles() {
+  if (app.historyMode !== "files" || collectionBusy() || app.history.loading) return;
+  const query = q("history-search").value.trim();
+  if (query) requestHistory(1,query);
+}
+function requestHistory(page, query=app.history.query || "") {
   if (!app.auth || collectionBusy() || !Number.isInteger(page) || page < 1 || page > 10000) return;
   app.fileDelete.index = null;
   app.filePrint.index = null;
   app.fileDelete.notice = "";
   orca.postMessage({action:"collection_close",request_id:app.history.request});
-  app.history = {request:app.history.request+1, page, entries:[], loading:true, error:false, hasMore:false};
+  query = app.historyMode === "files" ? String(query).trim().slice(0,512) : "";
+  if (query) page = 1;
+  app.history = {request:app.history.request+1, page, query, entries:[], loading:true, error:false, hasMore:false, limited:false};
   q("history-scroll").scrollTop = 0;
   renderHistory();
-  orca.postMessage({action:app.historyMode, page, request_id:app.history.request});
+  orca.postMessage({action:app.historyMode, page, query, request_id:app.history.request});
 }
 function historyDate(value) {
   const raw = String(value || "");
@@ -2769,8 +2782,10 @@ function historySortTime(value) {
   return Number.isFinite(time) ? time : null;
 }
 function clearHistoryFilters() {
+  if (collectionBusy()) return;
   resetHistoryFilters();
-  renderHistory();
+  if (app.history.query) requestHistory(1,"");
+  else renderHistory();
 }
 function historyOptions(select, options, fallback) {
   const previous = select.value;
@@ -2963,7 +2978,10 @@ function renderHistory() {
   q("history-modal").dataset.mode = files ? "files" : "history";
   renderCloudStorage(files);
   q("history-title").textContent = t(files ? "Cloud files" : "Print history");
-  q("history-description").textContent = t(files ? "Cloud files in your Anycubic account. Search applies to the current page." : "Print jobs in your Anycubic Cloud account. Filters apply to the current page.");
+  q("history-description").textContent = t(files ? (h.query ? "Search results across cloud pages. Check the file before printing." : "Cloud files in your Anycubic account. Use Search all cloud files to search beyond the current page.") : "Print jobs in your Anycubic Cloud account. Filters apply to the current page.");
+  q("history-search-all").hidden = !files;
+  q("history-search-all").disabled = h.loading || collectionBusy() || !q("history-search").value.trim();
+  q("history-page-label").hidden = !!h.query;
   q("history-column-2").textContent = t(files ? "Size" : "Printer");
   q("history-column-3").textContent = t(files ? "Uploaded" : "Created");
   q("history-column-4").textContent = t(files ? "Format" : "Status");
@@ -2971,12 +2989,12 @@ function renderHistory() {
   q("history-status-filter").style.display = files ? "none" : "";
   q("history-format-filter").style.display = files ? "" : "none";
   q("history-page").textContent = h.page;
-  q("history-notice").textContent = t(app.fileDelete.notice || "");
+  q("history-notice").textContent = [t(app.fileDelete.notice || ""), h.limited ? t("Search limit reached. Results may be incomplete. Use a more specific name or browse cloud pages.") : ""].filter(Boolean).join(" ");
   q("cloud-upload-button").hidden = !files;
   q("cloud-upload-button").disabled = h.loading || collectionBusy() || h.error;
   q("history-refresh").disabled = h.loading || collectionBusy();
   q("history-prev").disabled = h.loading || collectionBusy() || h.page <= 1;
-  q("history-next").disabled = h.loading || collectionBusy() || !h.hasMore;
+  q("history-next").disabled = h.loading || collectionBusy() || !!h.query || !h.hasMore;
   const printerOptions = new Map(app.printers.map(p => [String(p.id), String(p.name || p.id)]));
   for (const entry of h.entries) {
     if (entry.printer_id && !printerOptions.has(entry.printer_id))
@@ -3010,7 +3028,7 @@ function renderHistory() {
     const row = document.createElement("tr"), empty = document.createElement("td");
     empty.colSpan = 4;
     empty.className = "empty-box";
-    empty.textContent = t(files ? (h.loading ? "Loading cloud files…" : h.error ? "Unable to load cloud files" : h.entries.length ? "No matching files" : "No files on this page.") : (h.loading ? "Loading print history…" : h.error ? "Unable to load print history" : h.entries.length ? "No matching jobs" : "No print jobs on this page."));
+    empty.textContent = t(files ? (h.loading ? "Loading cloud files…" : h.error ? "Unable to load cloud files" : h.query ? "No matching files in cloud search" : h.entries.length ? "No matching files" : "No files on this page.") : (h.loading ? "Loading print history…" : h.error ? "Unable to load print history" : h.entries.length ? "No matching jobs" : "No print jobs on this page."));
     row.append(empty);
     list.append(row);
     return;
@@ -4083,6 +4101,7 @@ orca.onMessage(d => {
     if (d.history) {
       app.history.entries = Array.isArray(d.history.entries) ? d.history.entries : [];
       app.history.hasMore = !!d.history.has_more;
+      app.history.limited = !!d.history.search_limited;
     }
     renderHistory();
     return;

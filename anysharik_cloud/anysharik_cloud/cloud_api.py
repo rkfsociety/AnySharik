@@ -327,6 +327,36 @@ class CloudApi:
             entries.append(entry)
         return {"page": page, "entries": entries, "has_more": len(files) >= 20 and page < 10000}
 
+    def search_cloud_files(self, query, current):
+        """Read existing cloud pages, keeping source page for safe file actions."""
+        if not isinstance(query, str) or not 1 <= len(query.strip()) <= 512:
+            raise CloudError("Invalid cloud search")
+        needle = query.strip().lower()
+        entries, seen = [], set()
+        deadline = time.monotonic() + 30
+        for number in range(1, 51):
+            if not current():
+                raise CloudError("Cloud search cancelled")
+            if number > 1 and time.monotonic() >= deadline:
+                break
+            result = self.cloud_files(number)
+            if not current():
+                raise CloudError("Cloud search cancelled")
+            for item in result["entries"]:
+                if needle not in item.get("name", "").lower():
+                    continue
+                file_id = item.get("_file_id")
+                if file_id is not None and file_id in seen:
+                    continue
+                if file_id is not None:
+                    seen.add(file_id)
+                entries.append(dict(item, _source_page=number))
+                if len(entries) >= 200:
+                    return {"page": 1, "entries": entries, "has_more": False, "search_limited": True}
+            if not result["has_more"]:
+                return {"page": 1, "entries": entries, "has_more": False, "search_limited": False}
+        return {"page": 1, "entries": entries, "has_more": False, "search_limited": True}
+
     def cloud_file_delete_blocker(self, file_id, name):
         """Check fresh account-wide printer status before removing a saved file."""
         unknown = "Cannot verify printer status. File deletion blocked."

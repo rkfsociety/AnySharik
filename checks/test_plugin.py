@@ -574,6 +574,47 @@ class PluginTests(unittest.TestCase):
         self.assertIn('Oldest first', html)
         self.assertIn('historySortTime', html)
 
+    def test_cloud_search_matches_later_pages_and_keeps_source(self):
+        client = api.CloudApi()
+        client.cloud_files = Mock(side_effect=[
+            {"entries":[{"name":"other.gcode"}],"has_more":True},
+            {"entries":[{"name":"Куб.gcode","_file_id":42}],"has_more":True},
+            {"entries":[{"name":"Куб.gcode","_file_id":42},{"name":"Куб2.gcode","_file_id":43}],"has_more":False}])
+        result = client.search_cloud_files("куб",lambda:True)
+        self.assertEqual([x["_source_page"] for x in result["entries"]],[2,3])
+        self.assertFalse(result["search_limited"])
+        self.assertEqual(client.cloud_files.call_count,3)
+
+    def test_cloud_search_limits_and_cancellation(self):
+        client = api.CloudApi()
+        client.cloud_files = Mock(return_value={"entries":[],"has_more":True})
+        with patch.object(api.time,"monotonic",return_value=0):
+            self.assertTrue(client.search_cloud_files("cube",lambda:True)["search_limited"])
+        self.assertEqual(client.cloud_files.call_count,50)
+        client.cloud_files.reset_mock()
+        with self.assertRaises(p.CloudError):
+            client.search_cloud_files("cube",lambda:False)
+        client.cloud_files.assert_not_called()
+
+    def test_cloud_search_delete_rechecks_original_page(self):
+        self.api.search_cloud_files.return_value = {"page":1,"entries":[
+            {"name":"cube.gcode","_file_id":42,"_source_page":3}],"has_more":False,"search_limited":False}
+        self.api.cloud_storage.return_value = None
+        self.agent.load_print_history(self.page,1,35,"test",collection="files",query="cube")
+        message = self.page.post_message.call_args_list[0].args[0]
+        self.assertNotIn("_source_page",message["history"]["entries"][0])
+        self.api.cloud_files.return_value = {"entries":[{"name":"cube.gcode","_file_id":42}]}
+        self.agent.delete_listed_file(self.page,35,0,"test",True)
+        self.api.cloud_files.assert_called_once_with(3)
+        self.api.delete_cloud_file.assert_called_once_with(42)
+
+    def test_cloud_search_cancelled_before_worker_starts(self):
+        marker = (self.page,35)
+        self.agent._collection_requested = marker
+        self.agent.cancel_file_previews(self.page,35)
+        self.agent.load_print_history(self.page,1,35,"test",collection="files",query="cube",requested=marker)
+        self.api.search_cloud_files.assert_not_called()
+
     def test_cloud_files_read_only_pagination(self):
         client = api.CloudApi()
         client.request = Mock(return_value={"data": [{"old_filename": "model.gcode",

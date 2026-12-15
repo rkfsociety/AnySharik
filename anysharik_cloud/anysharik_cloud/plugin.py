@@ -7,7 +7,7 @@
 # name = "AnySharik"
 # description = "Anycubic Cloud printer control, printing and telemetry. Full access in plugin Permissions recommended for stable operation."
 # author = "AnySharik"
-# version = "0.3.67"
+# version = "0.3.68"
 # ///
 from __future__ import annotations
 
@@ -260,6 +260,10 @@ class CloudPage(orca.pages.PagesPluginCapabilityBase):
             request = dict(data)
             if action in ("history", "files", "delete_file", "upload_begin", "upload_chunk", "upload_finish", "print_file"):
                 request["_history_token"] = load_state().get("token", "")
+            if action in ("history", "files"):
+                marker = (self, request.get("request_id"))
+                agent._collection_requested = marker
+                request["_collection_marker"] = marker
             if action == "axis":
                 request["expires"] = time.monotonic() + 10
             worker.submit(self._dispatch, agent, request, action, key, data.get("device_id", agent.selected))
@@ -297,7 +301,8 @@ class CloudPage(orca.pages.PagesPluginCapabilityBase):
         elif action == "poll_status":
             agent.poll_status_for_page(self, periodic=True)
         elif action in ("history", "files"):
-            agent.load_print_history(self, data.get("page"), data.get("request_id"), data.get("_history_token"), collection=action)
+            agent.load_print_history(self, data.get("page"), data.get("request_id"), data.get("_history_token"),
+                                     collection=action, query=data.get("query", ""), requested=data.get("_collection_marker"))
         elif action == "delete_file":
             agent.delete_listed_file(self, data.get("request_id"), data.get("index"), data.get("_history_token"), data.get("confirmed") is True)
         elif action in ("upload_begin", "upload_chunk", "upload_finish"):
@@ -401,6 +406,7 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
         self._collection_worker = ThreadPoolExecutor(max_workers=1)
         self._file_preview_worker = ThreadPoolExecutor(max_workers=1)
         self._file_preview_marker = None
+        self._collection_requested = None
         self._file_snapshot = None
         self._cloud_upload = None
         self._file_preview_future = None
@@ -414,7 +420,7 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
         return "AnySharik printer agent"
 
     def get_agent_info(self):
-        return orca.printer_agent.AgentInfo(AGENT_ID, "AnySharik", "0.3.67", "Anycubic Cloud")
+        return orca.printer_agent.AgentInfo(AGENT_ID, "AnySharik", "0.3.68", "Anycubic Cloud")
 
     def _post(self, page, payload):
         if not self._closed.is_set() and page is not None:
@@ -448,6 +454,7 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
             self._poll_worker.shutdown(wait=False, cancel_futures=True)
             self._collection_worker.shutdown(wait=False, cancel_futures=True)
             self._file_preview_marker = None
+            self._collection_requested = None
             self._file_snapshot = None
             self._discard_cloud_upload()
             self._file_preview_worker.shutdown(wait=False, cancel_futures=True)
@@ -787,6 +794,9 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
 
     def cancel_file_previews(self, page, request_id):
         with self._lock:
+            queued = self._collection_requested
+            if queued is not None and queued[0] is page and queued[1] == request_id:
+                self._collection_requested = None
             upload = self._cloud_upload
             if upload is not None and upload["page"] is page and upload["request"] == request_id:
                 self._discard_cloud_upload()
@@ -814,23 +824,32 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
                 self._post(marker[0], {"file_preview_request": marker[1],
                                        "file_preview_index": index, "file_preview": image})
 
-    def load_print_history(self, page, number, request_id, token, collection="history"):
+    def load_print_history(self, page, number, request_id, token, collection="history", query="", requested=None):
         if type(request_id) is not int or not 0 <= request_id <= 2**53 - 1:
             return
         if self._closed.is_set() or not token or token != load_state().get("token"):
             return
-        marker = (page, request_id)
+        marker = requested if requested is not None else (page, request_id)
         with self._lock:
-            if self._closed.is_set():
+            if self._closed.is_set() or (requested is not None and self._collection_requested is not requested):
                 return
             self._file_preview_marker = marker
             self._discard_cloud_upload()
             self._file_snapshot = None
             if self._file_preview_future is not None:
                 self._file_preview_future.cancel()
+        def current():
+            return (not self._closed.is_set() and self._file_preview_marker is marker
+                    and (requested is None or self._collection_requested is requested)
+                    and token == load_state().get("token"))
         try:
             api = CloudApi(token)
-            history = api.cloud_files(number) if collection == "files" else api.print_history(number)
+            if collection == "files" and query:
+                history = api.search_cloud_files(query, current)
+            else:
+                history = api.cloud_files(number) if collection == "files" else api.print_history(number)
+            if not current():
+                return
             urls = []
             listed = {}
             for index, entry in enumerate(history["entries"]):
@@ -839,8 +858,9 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
                     urls.append((index, url))
                 if collection == "files":
                     file_id = entry.pop("_file_id", None)
+                    source_page = entry.pop("_source_page", number)
                     if type(file_id) is int and file_id > 0 and entry.get("name"):
-                        listed[index] = (file_id, entry["name"])
+                        listed[index] = (file_id, entry["name"], source_page)
                         entry["can_delete"] = True
                         entry["can_print"] = entry["name"].lower().endswith(".gcode")
             for entry in history["entries"] if collection == "history" else []:
@@ -850,7 +870,7 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
                     entry["printer"] = str(printer.get("name") or "")[:256]
                 if entry["name"]:
                     entry["name"] = _normalize_status({"project": {"name": entry["name"]}})["file"]
-            if not self._closed.is_set() and token == load_state().get("token"):
+            if current():
                 with self._lock:
                     if collection == "files" and self._file_preview_marker is marker:
                         self._file_snapshot = (page, request_id, token, number, listed)
@@ -861,17 +881,17 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
                             self._file_preview_future = self._file_preview_worker.submit(
                                 self._load_file_previews, marker, token, urls)
             # Deliver the file list first. Quota is optional and may be slow.
-            if collection == "files" and number == 1 and not self._closed.is_set() and token == load_state().get("token"):
+            if collection == "files" and number == 1 and current():
                 try:
                     storage = api.cloud_storage()
                 except AuthError:
                     raise
                 except CloudError:
                     storage = None
-                if not self._closed.is_set() and token == load_state().get("token"):
+                if current():
                     self._post(page, {"cloud_storage": storage, "storage_request": request_id})
         except CloudError as exc:
-            if self._closed.is_set() or token != load_state().get("token"):
+            if not current():
                 return
             self._post(page, {"history_request": request_id, "history_error":
                               "Unable to load cloud files" if collection == "files" else "Unable to load print history"})
@@ -896,8 +916,7 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
                     or snapshot[2] != token or index not in snapshot[4]):
                 snapshot = None
             else:
-                file_id, name = snapshot[4].pop(index)
-                number = snapshot[3]
+                file_id, name, number = snapshot[4].pop(index)
                 self._cloud_delete_in_progress = True
         if snapshot is None:
             respond("File list changed. Refresh and try again.")
@@ -1045,7 +1064,7 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
                     or index not in snapshot[4]):
                 respond("File list changed. Refresh and try again.")
                 return
-            file_id, name = snapshot[4][index]
+            file_id, name, source_page = snapshot[4][index]
             printer = self._find_printer(printer_id)
             if not name.lower().endswith(".gcode") or not printer or printer.get("model") != "Anycubic Kobra S1":
                 respond("Cloud printing currently supports ready G-code for Kobra S1 only.")
@@ -1065,7 +1084,7 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
 
         try:
             api = CloudApi(token)
-            entry = next((e for e in api.cloud_files(snapshot[3])["entries"]
+            entry = next((e for e in api.cloud_files(source_page)["entries"]
                           if e.get("_file_id") == file_id and e.get("name") == name), None)
             if entry is None or not current():
                 respond("File list changed. Refresh and try again.")
