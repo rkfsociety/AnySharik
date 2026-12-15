@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 import threading
-from concurrent.futures import Future
 
 import aiohttp
 
@@ -32,23 +31,46 @@ class CameraSessions:
     def __init__(self):
         self._loop = asyncio.new_event_loop()
         self._thread = threading.Thread(target=self._run, name="anysharik-camera", daemon=True)
-        self._thread.start()
-        self._http = asyncio.run_coroutine_threadsafe(self._open_http(), self._loop).result(timeout=15)
         self._sessions = {}
+        self._http = None
+        self._closed = False
+        self._thread.start()
+        try:
+            asyncio.run_coroutine_threadsafe(self._open_http(), self._loop).result(timeout=15)
+        except BaseException:
+            self.shutdown()
+            raise
 
     def _run(self):
         asyncio.set_event_loop(self._loop)
-        self._loop.run_forever()
+        try:
+            self._loop.run_forever()
+        finally:
+            pending = asyncio.all_tasks(self._loop)
+            for task in pending:
+                task.cancel()
+            if pending:
+                self._loop.run_until_complete(asyncio.gather(*pending, return_exceptions=True))
+            if self._http is not None and not self._http.closed:
+                self._loop.run_until_complete(self._http.close())
+            self._loop.close()
 
     async def _open_http(self):
-        return aiohttp.ClientSession()
+        self._http = aiohttp.ClientSession()
 
     def offer(self, sid, credentials, sdp, candidates):
-        return asyncio.run_coroutine_threadsafe(
-            self._offer(sid, credentials, sdp, candidates), self._loop
-        ).result(timeout=35)
+        if self._closed:
+            raise RuntimeError("Camera is closed")
+        future = asyncio.run_coroutine_threadsafe(
+            self._offer(sid, credentials, sdp, candidates), self._loop)
+        try:
+            return future.result(timeout=35)
+        except BaseException:
+            future.cancel()
+            raise
 
     async def _offer(self, sid, data, sdp, candidates):
+        await self._close(sid)
         session, answer = await open_camera_session(
             self._http, CameraCredentials(data), sdp, sid, candidates=candidates
         )
@@ -56,7 +78,13 @@ class CameraSessions:
         return answer
 
     def close(self, sid=None):
-        asyncio.run_coroutine_threadsafe(self._close(sid), self._loop).result(timeout=10)
+        if not self._closed:
+            future = asyncio.run_coroutine_threadsafe(self._close(sid), self._loop)
+            try:
+                future.result(timeout=10)
+            except BaseException:
+                future.cancel()
+                raise
 
     async def _close(self, sid):
         for key in list(self._sessions) if sid is None else [sid]:
@@ -64,7 +92,21 @@ class CameraSessions:
             if session:
                 await session.close()
 
+    async def _shutdown(self):
+        try:
+            await self._close()
+        finally:
+            if self._http is not None:
+                await self._http.close()
+
     def shutdown(self):
-        self.close()
-        asyncio.run_coroutine_threadsafe(self._http.close(), self._loop).result(timeout=10)
-        self._loop.call_soon_threadsafe(self._loop.stop)
+        if self._closed:
+            return
+        self._closed = True
+        future = asyncio.run_coroutine_threadsafe(self._shutdown(), self._loop)
+        try:
+            future.result(timeout=10)
+        finally:
+            future.cancel()
+            self._loop.call_soon_threadsafe(self._loop.stop)
+            self._thread.join(timeout=2)

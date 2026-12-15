@@ -56,6 +56,11 @@ class LoginWindowTests(unittest.TestCase):
         self.assertLess(self.clock, 55)
         self.assertFalse(self.profile.exists())
 
+    def test_login_can_be_cancelled(self):
+        with self.assertRaisesRegex(p.CloudError, "cancelled"):
+            p._login_browser(lambda: self.clock >= 1)
+        self.assertLess(self.clock, 5)
+
     def test_browser_never_started(self):
         self.connection.getresponse.side_effect = ConnectionRefusedError
         with self.assertRaisesRegex(p.CloudError, "start"):
@@ -194,6 +199,54 @@ class PluginTests(unittest.TestCase):
             Params(project_name="verify_job"), None, None, None)
         self.api.upload_and_print.assert_not_called()
         self.assertEqual(result, 0)
+
+    def test_discovery_is_queued_and_cancelled(self):
+        agent = self.agent
+        agent._poll_worker = Mock()
+        agent.callbacks["ssdp"] = Mock()
+        self.assertTrue(agent.start_discovery(True, True))
+        self.assertTrue(agent.start_discovery(True, True))
+        agent._poll_worker.submit.assert_called_once()
+        self.api.printers.assert_not_called()
+        fn, *args = agent._poll_worker.submit.call_args.args
+        agent.start_discovery(False, False)
+        fn(*args)
+        self.api.printers.assert_not_called()
+        agent.callbacks["ssdp"].assert_not_called()
+
+    def test_unload_stops_mqtt_and_rejects_late_work(self):
+        agent = self.agent
+        agent.mqtt = Mock()
+        mqtt_client = agent.mqtt
+        agent._camera_sessions = Mock()
+        camera = agent._camera_sessions
+        agent._page = self.page
+        agent._ui_worker = Mock()
+        agent._poll_worker = Mock()
+        agent.on_unload()
+        agent.on_unload()
+        mqtt_client.stop.assert_called_once()
+        agent._ui_worker.shutdown.assert_called_once_with(wait=False)
+        agent._poll_worker.shutdown.assert_called_once_with(wait=False, cancel_futures=True)
+        cleanup = agent._ui_worker.submit.call_args.args[0]
+        cleanup()
+        camera.shutdown.assert_called_once()
+        agent._mqtt_state(mqtt_client, 1, {"curr_nozzle_temp": 200})
+        self.assertFalse(agent.start_discovery(True, True))
+        agent.poll_status_for_page(self.page)
+        self.api.status.assert_not_called()
+        self.page.post_message.assert_not_called()
+
+    def test_camera_shutdown_releases_event_loop(self):
+        camera = p.CameraSessions()
+        try:
+            self.assertTrue(camera._thread.is_alive())
+        finally:
+            camera.shutdown()
+        camera.shutdown()
+        self.assertFalse(camera._thread.is_alive())
+        self.assertTrue(camera._loop.is_closed())
+        self.assertTrue(camera._http.closed)
 
     def test_ssdp_matches_orca_local_machine_filter(self):
         self.api.printers.return_value = [{"id": 1, "name": "My Kobra S1", "model": "Anycubic Kobra S1"}]

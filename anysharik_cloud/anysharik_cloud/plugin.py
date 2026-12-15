@@ -7,7 +7,7 @@
 # name = "AnySharik"
 # description = "Anycubic Cloud printer control, printing and telemetry"
 # author = "AnySharik"
-# version = "0.3.51"
+# version = "0.3.52"
 # ///
 from __future__ import annotations
 
@@ -47,16 +47,7 @@ from .gcode import extract_gcode
 _log = logging.getLogger(__name__)
 AGENT_ID = "anysharik_cloud"
 _agent = None
-_camera_sessions = None
 
-
-def _stop_camera_sessions():
-    global _camera_sessions
-    if _camera_sessions is not None:
-        try:
-            _camera_sessions.shutdown()
-        finally:
-            _camera_sessions = None
 
 def _login_browser_command(browser: str, profile: Path, port: int = 19223) -> list[str]:
     """Build the browser launch command for Anycubic Cloud sign-in."""
@@ -114,7 +105,8 @@ def _login_pages(port):
         conn.close()
 
 
-def _login_browser():
+def _login_browser(cancel=None):
+    check_cancel(cancel)
     browser = next(iter(_browser_paths()), None)
     if not browser:
         raise CloudError("Install Microsoft Edge or Google Chrome to sign in")
@@ -133,6 +125,7 @@ def _login_browser():
     last_page = None
     try:
         while time.monotonic() < deadline:
+            check_cancel(cancel)
             # Chromium can hand the window to another process and exit its launcher.
             targets = _login_pages(port)
             now = time.monotonic()
@@ -144,6 +137,7 @@ def _login_browser():
                 raise CloudError("Could not start the sign-in window. Close it and retry.")
             try:
                 for target in targets:
+                    check_cancel(cancel)
                     ws = target.get("webSocketDebuggerUrl", "")
                     if not ws:
                         continue
@@ -172,6 +166,7 @@ def _login_browser():
                         head = bytes([0x81, 0x80 | length]) if length < 126 else bytes([0x81, 0xfe]) + struct.pack("!H", length)
                         sock.sendall(head + mask + bytes(b ^ mask[i % 4] for i, b in enumerate(message)))
                         while True:
+                            check_cancel(cancel)
                             first, second = _receive(sock, 2)
                             size = second & 127
                             if size == 126:
@@ -208,22 +203,26 @@ def _login_browser():
             _remove_tree(profile)
 
 
-def _login_worker(page):
+def _login_worker(page, agent):
     try:
-        token = _login_browser()
+        token = _login_browser(agent._closed.is_set)
+        if agent._closed.is_set():
+            return
         profile = CloudApi(token).profile()
         email = str(profile.get("user_email") or profile.get("email") or profile.get("user_nickname") or "")
-        if _agent:
-            with _agent._lock:
-                _agent.disconnect_printer()
-                _agent.selected = 0
-                _agent._status_cache.clear()
-                save_state(dict(token=token, email=email, printer_id=0))
-            _agent.refresh_page(page, banner="Connected to Anycubic Cloud.")
+        with agent._lock:
+            if agent._closed.is_set() or agent is not _agent:
+                return
+            agent.disconnect_printer()
+            agent.selected = 0
+            agent._status_cache.clear()
+            save_state(dict(token=token, email=email, printer_id=0))
+        agent.refresh_page(page, banner="Connected to Anycubic Cloud.")
     except Exception as exc:
-        _log.warning("Sign-in failed (%s)", type(exc).__name__)
-        message = str(exc) if isinstance(exc, CloudError) else "Sign-in failed. Please retry."
-        page.post_message({"auth": False, "error": True, "message": message})
+        if not agent._closed.is_set():
+            _log.warning("Sign-in failed (%s)", type(exc).__name__)
+            message = str(exc) if isinstance(exc, CloudError) else "Sign-in failed. Please retry."
+            agent._post(page, {"auth": False, "error": True, "message": message})
 
 
 class CloudPage(orca.pages.PagesPluginCapabilityBase):
@@ -240,22 +239,24 @@ class CloudPage(orca.pages.PagesPluginCapabilityBase):
         if not isinstance(action, str):
             return
         agent = _agent
+        if agent is None:
+            return
         key = "refresh" if action in ("load", "refresh") else action
         unique = key in ("refresh", "poll_status", "login", "axis", "workbench")
         with agent._lock:
-            if unique and key in agent._pending:
+            if agent._closed.is_set() or (unique and key in agent._pending):
                 return
             if unique:
                 agent._pending.add(key)
-        worker = agent._poll_worker if key == "poll_status" else agent._ui_worker
-        request = dict(data)
-        if action == "axis":
-            request["expires"] = time.monotonic() + 10
-        worker.submit(self._dispatch, agent, request, action, key, data.get("device_id", agent.selected))
+            worker = agent._poll_worker if key == "poll_status" else agent._ui_worker
+            request = dict(data)
+            if action == "axis":
+                request["expires"] = time.monotonic() + 10
+            worker.submit(self._dispatch, agent, request, action, key, data.get("device_id", agent.selected))
 
     def _dispatch(self, agent, data, action, key, target):
         try:
-            if agent is not _agent:
+            if agent is not _agent or agent._closed.is_set():
                 return
             if action not in ("login", "load", "refresh", "logout", "select", "poll_status"):
                 if target != agent.selected:
@@ -263,7 +264,7 @@ class CloudPage(orca.pages.PagesPluginCapabilityBase):
             self._handle(agent, data, action, target)
         except Exception as exc:
             _log.warning("Page action failed (%s)", type(exc).__name__)
-            self.post_message({"error": True, "message": str(exc) if isinstance(exc, CloudError)
+            agent._post(self, {"error": True, "message": str(exc) if isinstance(exc, CloudError)
                                else "Cloud operation failed"})
         finally:
             with agent._lock:
@@ -271,10 +272,10 @@ class CloudPage(orca.pages.PagesPluginCapabilityBase):
 
     def _handle(self, agent, data, action, target):
         if action == "login":
-            self.post_message({"message": "Waiting for Anycubic Cloud sign-in..."})
-            _login_worker(self)
+            agent._post(self, {"message": "Waiting for Anycubic Cloud sign-in..."})
+            _login_worker(self, agent)
         elif action == "logout":
-            _stop_camera_sessions()
+            agent._stop_camera_sessions()
             save_state({"token": "", "email": "", "printer_id": 0})
             agent.disconnect_printer()
             agent._status_cache.clear()
@@ -286,7 +287,7 @@ class CloudPage(orca.pages.PagesPluginCapabilityBase):
         elif action == "poll_status":
             agent.poll_status_for_page(self, periodic=True)
         elif action == "select":
-            _stop_camera_sessions()
+            agent._stop_camera_sessions()
             pid = int(data.get("id") or 0)
             if pid and not agent._find_printer(pid):
                 raise CloudError("Printer is unavailable")
@@ -302,21 +303,20 @@ class CloudPage(orca.pages.PagesPluginCapabilityBase):
             if not token or not target or not agent._find_printer(target):
                 raise CloudError("Connect Anycubic Cloud and select a printer first.")
             cred = CloudApi(token).open_camera(target)
-            self.post_message({"device_id": target, "camera_credentials": cred})
+            agent._post(self, {"device_id": target, "camera_credentials": cred})
         elif action == "camera_offer":
-            global _camera_sessions
             if not isinstance(data.get("sdp"), str) or not isinstance(data.get("credentials"), dict):
                 raise CloudError("Invalid camera offer")
-            if _camera_sessions is None:
-                _camera_sessions = CameraSessions()
-            answer = _camera_sessions.offer(str(data.get("session_id") or target),
+            if agent._camera_sessions is None:
+                agent._camera_sessions = CameraSessions()
+            answer = agent._camera_sessions.offer(str(data.get("session_id") or target),
                                             data["credentials"], data["sdp"],
                                             data.get("candidates") or [])
-            self.post_message({"device_id": target, "camera_answer": answer,
+            agent._post(self, {"device_id": target, "camera_answer": answer,
                                "camera_session_id": str(data.get("session_id") or target)})
         elif action == "camera_close":
-            if _camera_sessions:
-                _camera_sessions.close(str(data.get("session_id") or target))
+            if agent._camera_sessions:
+                agent._camera_sessions.close(str(data.get("session_id") or target))
         elif action == "axis":
             token = load_state().get("token")
             if not token or not target or data.get("confirmed") is not True or not agent._find_printer(target):
@@ -326,7 +326,7 @@ class CloudPage(orca.pages.PagesPluginCapabilityBase):
                         and time.monotonic() < data["expires"] and load_state().get("token") == token)
 
             CloudApi(token).move_axis(target, data.get("axis"), data.get("distance"), current)
-            self.post_message({"device_id": target, "axis_sent": True, "message": "Motion requested. Check the printer."})
+            agent._post(self, {"device_id": target, "axis_sent": True, "message": "Motion requested. Check the printer."})
         elif action in ("pause", "resume", "cancel", "stop"):
             agent.control(action, page=self, target=target)
         elif action == "set_drying":
@@ -369,6 +369,10 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
         self._status_cache = {}
         self._preview = None
         self._lock = threading.RLock()
+        self._closed = threading.Event()
+        self._camera_sessions = None
+        self._discovery_generation = 0
+        self._discovery_pending = set()
         self._pending = set()
         self._sending_printers = set()
         self._mqtt_fields = {}
@@ -382,10 +386,43 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
         return "AnySharik printer agent"
 
     def get_agent_info(self):
-        return orca.printer_agent.AgentInfo(AGENT_ID, "AnySharik", "0.3.51", "Anycubic Cloud")
+        return orca.printer_agent.AgentInfo(AGENT_ID, "AnySharik", "0.3.52", "Anycubic Cloud")
+
+    def _post(self, page, payload):
+        if not self._closed.is_set() and page is not None:
+            page.post_message(payload)
+
+    def _stop_camera_sessions(self):
+        session, self._camera_sessions = self._camera_sessions, None
+        if session is not None:
+            try:
+                session.shutdown()
+            except Exception:
+                _log.warning("Camera shutdown failed", exc_info=False)
+
+    def on_unload(self):
+        global _agent
+        with self._lock:
+            if self._closed.is_set():
+                return
+            self._closed.set()
+            if _agent is self:
+                _agent = None
+            self.disconnect_printer()
+            self._page = None
+            self.callbacks.clear()
+            self._pending.clear()
+            self._status_cache.clear()
+            # Camera ownership stays on the UI worker. Previously queued actions
+            # become no-ops; cleanup runs after any in-flight camera operation.
+            self._ui_worker.submit(self._stop_camera_sessions)
+            self._ui_worker.shutdown(wait=False)
+            self._poll_worker.shutdown(wait=False, cancel_futures=True)
 
     def _cb(self, name, fn):
-        self.callbacks[name] = fn
+        with self._lock:
+            if not self._closed.is_set():
+                self.callbacks[name] = fn
         return 0
 
     def set_on_ssdp_msg_fn(self, fn): return self._cb("ssdp", fn)
@@ -399,6 +436,8 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
     def set_queue_on_main_fn(self, fn): return self._cb("queue", fn)
 
     def _emit_message(self, dev_id, payload):
+        if self._closed.is_set():
+            return
         fn = self.callbacks.get("local_message") or self.callbacks.get("message")
         if not fn:
             return
@@ -452,17 +491,32 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
             self._emit_message(printer_id, _build_orca_push_status(printer, raw_status, seq_id=seq_id))
 
     def start_discovery(self, start, sending):
-        if not start:
-            return True
+        with self._lock:
+            if self._closed.is_set():
+                return False
+            if not start:
+                self._discovery_generation += 1
+                return True
+            generation = self._discovery_generation
+            if generation not in self._discovery_pending:
+                self._discovery_pending.add(generation)
+                self._poll_worker.submit(self._discover, generation)
+        return True
+
+    def _discover(self, generation):
         try:
-            self.refresh()
+            self.refresh(discovery_generation=generation)
         except CloudError:
             pass
-        return True
+        finally:
+            with self._lock:
+                self._discovery_pending.discard(generation)
 
     def bind_detect(self, *args): return -1
 
     def connect_printer(self, params):
+        if self._closed.is_set():
+            return -1
         try:
             self.refresh()
         except CloudError:
@@ -514,19 +568,26 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
     def unbind(self, *args): return -1
     def ping_bind(self, *args): return -1
 
-    def refresh(self):
+    def refresh(self, discovery_generation=None):
+        def current():
+            return (not self._closed.is_set() and
+                    (discovery_generation is None or discovery_generation == self._discovery_generation))
+        if not current():
+            return []
         state = load_state()
         if not state.get("token"):
             self.printers = []
             return []
         printers = CloudApi(state["token"]).printers()
         with self._lock:
-            if state["token"] != load_state().get("token"):
+            if not current() or state["token"] != load_state().get("token"):
                 return []
             self.printers = printers
         fn = self.callbacks.get("ssdp")
         if fn:
-            for p in self.printers:
+            for p in printers:
+                if not current():
+                    break
                 fn(json.dumps({
                     "dev_name": p.get("name", "Anycubic"),
                     "dev_id": str(p.get("id", 0)),
@@ -542,6 +603,8 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
 
     def select(self, pid):
         with self._lock:
+            if self._closed.is_set():
+                return
             pid = int(pid or 0)
             state = load_state()
             state["printer_id"] = pid
@@ -556,7 +619,7 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
         machine = str(printer.get("machine_type") or printer.get("machineType") or "printer")
         key = str(printer.get("key") or printer.get("printer_key") or pid)
         with self._lock:
-            if pid != self.selected:
+            if self._closed.is_set() or pid != self.selected:
                 return False
             old = self.mqtt
             if old and (old.token, old.email, old.machine_type, old.printer_key) == (
@@ -573,7 +636,7 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
 
     def _mqtt_state(self, client, pid, payload):
         with self._lock:
-            if self.mqtt is not client or self.selected != pid or not isinstance(payload, dict):
+            if self._closed.is_set() or self.mqtt is not client or self.selected != pid or not isinstance(payload, dict):
                 return
             data = payload.get("data", payload)
             if not isinstance(data, dict):
@@ -605,13 +668,13 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
             printer = self._find_printer(pid) or {"id": pid}
             self._emit_message(pid, _build_orca_push_status(printer, payload))
             if self._page is not None:
-                self._page.post_message({"status": self._page_status(pid, payload, fetch=False), "mqtt": True,
+                self._post(self._page, {"status": self._page_status(pid, payload, fetch=False), "mqtt": True,
                                          "device_id": pid})
 
     def _handle_failure(self, page, token, exc):
         message = {"message": str(exc), "error": True}
         with self._lock:
-            if load_state().get("token") != token:
+            if self._closed.is_set() or load_state().get("token") != token:
                 return
             if not isinstance(exc, AuthError) and token:
                 message.update(auth=True)
@@ -622,10 +685,13 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
                 self._status_cache.clear()
                 save_state({"token": "", "email": "", "printer_id": 0})
                 message.update(auth=False, email="", selected=0, printers=[])
-        page.post_message(message)
+        self._post(page, message)
 
     def refresh_page(self, page, banner=None):
-        self._page = page
+        with self._lock:
+            if self._closed.is_set():
+                return
+            self._page = page
         state = load_state()
         token = state.get("token", "")
         email = state.get("email", "")
@@ -660,7 +726,7 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
                 payload["mqtt"] = False
             try:
                 raw_status = CloudApi(token).status(selected_id)
-                if selected_id != self.selected or token != load_state().get("token"):
+                if self._closed.is_set() or selected_id != self.selected or token != load_state().get("token"):
                     return
                 self._last_http = time.monotonic()
                 self._status_cache[selected_id] = (self._last_http, raw_status)
@@ -680,7 +746,7 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
         ]
 
         if selected_id == self.selected and token == load_state().get("token", ""):
-            page.post_message(payload)
+            self._post(page, payload)
 
     def _transport(self, raw):
         live = self._last_mqtt is not None and time.monotonic() - self._last_mqtt < 15
@@ -718,6 +784,8 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
         return status
 
     def poll_status_for_page(self, page, periodic=False):
+        if self._closed.is_set():
+            return
         state = load_state()
         token = state.get("token", "")
         pid = self.selected
@@ -732,7 +800,7 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
             raw_status = CloudApi(token).status(pid)
             status = self._page_status(pid, raw_status)
             with self._lock:
-                if pid != self.selected or token != load_state().get("token"):
+                if self._closed.is_set() or pid != self.selected or token != load_state().get("token"):
                     return
                 self._last_http = time.monotonic()
                 # HTTP is authoritative for job identity and lifecycle. Preserve only
@@ -745,7 +813,7 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
                     raw_status["parameter"] = {**(parameters if isinstance(parameters, dict) else {}), **newer}
                     status = self._page_status(pid, raw_status, fetch=False)
                 self._status_cache[pid] = (self._last_http, raw_status)
-                page.post_message({"status": status, "device_id": pid,
+                self._post(page, {"status": status, "device_id": pid,
                                    **self._transport(raw_status)})
         except CloudError as exc:
             self._handle_failure(page, token, exc)
@@ -756,13 +824,13 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
         pid = self.selected if target is None else target
         if not token or not pid:
             if page:
-                page.post_message({"message": "Connect an account and select a printer first.", "error": True})
+                self._post(page, {"message": "Connect an account and select a printer first.", "error": True})
             return
         try:
             CloudApi(token).control(pid, action)
             if page:
                 message = "Print cancelled." if action in ("stop", "cancel") else f"Command '{action}' sent."
-                page.post_message({"message": message, "error": False})
+                self._post(page, {"message": message, "error": False})
         except CloudError as exc:
             if page:
                 self._handle_failure(page, token, exc)
@@ -773,13 +841,13 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
         pid = self.selected if target is None else target
         if not token or not pid:
             if page:
-                page.post_message({"message": "Connect an account and select a printer first.", "error": True})
+                self._post(page, {"message": "Connect an account and select a printer first.", "error": True})
             return
         try:
             CloudApi(token).set_drying(pid, on, target_temp, duration_min)
             if page:
                 msg = f"ACE Pro drying started ({target_temp}°C, {round(duration_min / 60, 1)}h)." if on else "ACE Pro drying stopped."
-                page.post_message({"message": msg, "error": False})
+                self._post(page, {"message": msg, "error": False})
                 self.poll_status_for_page(page)
         except CloudError as exc:
             if page:
@@ -791,12 +859,12 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
         pid = self.selected if target is None else target
         if not token or not pid:
             if page:
-                page.post_message({"message": "Connect an account and select a printer first.", "error": True})
+                self._post(page, {"message": "Connect an account and select a printer first.", "error": True})
             return
         try:
             CloudApi(token).set_print_settings(pid, settings)
             if page:
-                page.post_message({"message": "Print temperature/fan settings updated.", "error": False})
+                self._post(page, {"message": "Print temperature/fan settings updated.", "error": False})
                 self.poll_status_for_page(page)
         except CloudError as exc:
             if page:
@@ -808,12 +876,12 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
         pid = self.selected if target is None else target
         if not token or not pid:
             if page:
-                page.post_message({"message": "Connect an account and select a printer first.", "error": True})
+                self._post(page, {"message": "Connect an account and select a printer first.", "error": True})
             return
         try:
             CloudApi(token).set_light(pid, on)
             if page:
-                page.post_message({"message": "Printer light turned " + ("on." if on else "off."), "error": False})
+                self._post(page, {"message": "Printer light turned " + ("on." if on else "off."), "error": False})
         except CloudError as exc:
             if page:
                 self._handle_failure(page, token, exc)
@@ -824,12 +892,12 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
         pid = self.selected if target is None else target
         if not token or not pid:
             if page:
-                page.post_message({"message": "Connect an account and select a printer first.", "error": True})
+                self._post(page, {"message": "Connect an account and select a printer first.", "error": True})
             return
         try:
             CloudApi(token).set_ace_slot(pid, slot_index, material_type, _hex_to_rgb(color_hex))
             if page:
-                page.post_message({"message": f"ACE Pro slot {slot_index + 1} updated ({material_type or 'Empty'}).", "error": False})
+                self._post(page, {"message": f"ACE Pro slot {slot_index + 1} updated ({material_type or 'Empty'}).", "error": False})
                 self.poll_status_for_page(page)
         except CloudError as exc:
             if page:
@@ -841,18 +909,22 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
         pid = self.selected if target is None else target
         if not token or not pid:
             if page:
-                page.post_message({"message": "Connect an account and select a printer first.", "error": True})
+                self._post(page, {"message": "Connect an account and select a printer first.", "error": True})
             return
         try:
             CloudApi(token).feed_filament(pid, action, slot_index)
             if page:
                 msg = f"Feeding filament from slot {slot_index + 1}." if action == "feed" else "Retracting filament."
-                page.post_message({"message": msg, "error": False})
+                self._post(page, {"message": msg, "error": False})
         except CloudError as exc:
             if page:
                 self._handle_failure(page, token, exc)
 
     def _send_print(self, params, update_fn, cancel_fn, start=True):
+        if self._closed.is_set():
+            return -1
+        original_cancel = cancel_fn
+        cancel_fn = lambda: self._closed.is_set() or bool(original_cancel and original_cancel())
         state = load_state()
         if not state.get("token"):
             return -7002
@@ -929,6 +1001,8 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
         return -7010
 
     def _handle_orca_command(self, dev_id="", json_str=""):
+        if self._closed.is_set():
+            return -1
         try:
             data = json.loads(json_str) if isinstance(json_str, str) and json_str.strip() else {}
         except (TypeError, ValueError):
