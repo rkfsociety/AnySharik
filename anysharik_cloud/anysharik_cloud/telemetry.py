@@ -198,7 +198,7 @@ def _normalize_status(payload):
     raw_file = _pick_value((project,), "gcode_name", "name") or _pick_value(
         sources, "file", "filename", "gcode_name", "project_name")
     file_name = str(raw_file) if raw_file not in (None, "") else "No active print"
-    file_name = re.sub(r"(?<=.)-anysharik-[a-z0-9_]{8}(?:\.gcode)?$", "", file_name)
+    file_name = re.sub(r"(?<=.)-(?:anysharik|job)-[a-z0-9_]{8}(?:\.gcode)?$", "", file_name)
 
     nozzle = _to_number(_pick_value(sources, "nozzle", "nozzle_temp", "curr_nozzle_temp", "temp_nozzle"))
     nozzle_target = _to_number(_pick_value(sources, "nozzle_target", "target_nozzle_temp"))

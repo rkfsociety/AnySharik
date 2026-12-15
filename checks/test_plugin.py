@@ -95,7 +95,38 @@ class PluginTests(unittest.TestCase):
     def test_print_name_survives_orca_plate_extraction(self):
         path, tmp = p.extract_gcode(self.path, 1, project_name="folder/3DBenchy")
         self.addCleanup(tmp.unlink)
+        self.assertRegex(path.name, r"^3DBenchy-job-[a-z0-9_]{8}\.gcode$")
         self.assertEqual(p._normalize_status({"project": {"name": path.stem}})["file"], "3DBenchy")
+        self.assertEqual(p._normalize_status({"project": {"name": "3DBenchy-anysharik-abcd1234.gcode"}})["file"], "3DBenchy")
+
+    def test_print_name_fallback_and_unique_repeated_upload(self):
+        first, first_tmp = p.extract_gcode(self.path, 1)
+        self.addCleanup(first_tmp.unlink)
+        second, second_tmp = p.extract_gcode(self.path, 1)
+        self.addCleanup(second_tmp.unlink)
+        self.assertRegex(first.name, r"^job-job-[a-z0-9_]{8}\.gcode$")
+        self.assertNotEqual(first.name, second.name)
+        self.assertEqual(first.read_bytes(), second.read_bytes())
+
+    def test_direct_gcode_keeps_original_name(self):
+        original = self.path.with_name("3DBenchy.gcode")
+        original.write_bytes(b"gcode")
+        path, tmp = p.extract_gcode(original, project_name="Other")
+        self.assertEqual(path, original)
+        self.assertIsNone(tmp)
+
+    def test_cloud_upload_uses_unbranded_extracted_filename(self):
+        path, tmp = p.extract_gcode(self.path, 1, project_name="3DBenchy")
+        self.addCleanup(tmp.unlink)
+        client = api.CloudApi()
+        client.request = Mock(side_effect=[
+            {"data": {"id": 1, "preSignUrl": "https://example.invalid/upload"}},
+            {"data": {"id": 2}}, {},
+        ])
+        with patch.object(api.urllib.request, "urlopen", return_value=io.BytesIO()):
+            client.upload_and_print(1, path, start=False)
+        self.assertEqual(client.request.call_args_list[0].args[2]["name"], path.name)
+        self.assertNotIn("anysharik", path.name.lower())
 
     def test_online_printer_reports_job_lifecycle(self):
         project = {"name": "3DBenchy", "task_id": 12, "print_status": 9, "progress": 0, "pause": 0}

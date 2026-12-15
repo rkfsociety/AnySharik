@@ -30,9 +30,9 @@ def extract_gcode(value, plate=0, cancel=None, project_name=""):
             raise CloudError("Empty G-code or plate exceeds 4 GiB")
         with archive.open(item) as stream:
             # Keep the per-upload suffix for acknowledgement of repeated prints.
-            name = re.sub(r"[^\w .()-]", "_", str(project_name or "").replace("\\", "/").split("/")[-1])
+            name = re.sub(r"[^\w .()-]", "_", str(project_name or src.stem).replace("\\", "/").split("/")[-1])
             name = name[:48].strip(" .")
-            prefix = f"{name}-anysharik-" if name else "anysharik-"
+            prefix = f"{name or 'print'}-job-"
             tmp = tempfile.NamedTemporaryFile(prefix=prefix, suffix=".gcode", delete=False)
             path = Path(tmp.name)
             try:
