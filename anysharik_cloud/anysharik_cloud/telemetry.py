@@ -229,8 +229,13 @@ def _normalize_status(payload):
         state = "Completed"
     elif job_status == 3:
         state = "Stopped"
-    elif state in ("Ready", "Idle") and progress > 0:
-        state = "Printing"
+    elif state in ("Ready", "Idle"):
+        # The device's printing flag is independent of connectivity and of
+        # the optional project lifecycle fields. A busy printer is not ready
+        # merely because the cloud snapshot omits print_status or progress.
+        printing_flag = _to_number(_pick_value((inner, payload), "is_printing"))
+        if printing_flag == 2 or progress > 0:
+            state = "Paused" if str(project.get("pause")).lower() in ("1", "true") else "Printing"
 
     raw_file = _pick_value((project,), "gcode_name", "name") or _pick_value(
         sources, "file", "filename", "gcode_name", "project_name")

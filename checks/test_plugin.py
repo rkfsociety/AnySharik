@@ -149,7 +149,36 @@ class PluginTests(unittest.TestCase):
             project["print_status"] = code
             self.assertEqual(p._normalize_status(raw)["state"], state)
         raw["project"] = None
+        self.assertEqual(p._normalize_status(raw)["state"], "Printing")
+        raw["is_printing"] = 1
         self.assertEqual(p._normalize_status(raw)["state"], "Ready")
+
+    def test_busy_printer_without_project_lifecycle_is_not_ready(self):
+        for flag in (2, "2"):
+            for project in (None, {}, {"name": "Phone holder", "task_id": 12}):
+                with self.subTest(flag=flag, project=project):
+                    raw = {"device_status": 1, "is_printing": flag, "project": project,
+                           "parameter": {"curr_nozzle_temp": 246, "target_nozzle_temp": 245}}
+                    self.assertEqual(p._normalize_status(raw)["state"], "Printing")
+                    self.assertFalse(api.can_move(raw))
+                    self.assertEqual(p._normalize_status({"data": raw})["state"], "Printing")
+        raw = {"device_status": 1, "is_printing": 2,
+               "project": {"name": "Phone holder", "pause": 1}}
+        self.assertEqual(p._normalize_status(raw)["state"], "Paused")
+        raw["device_status"] = 2
+        self.assertEqual(p._normalize_status(raw)["state"], "Offline")
+        raw = {"device_status": 1, "is_printing": 1,
+               "parameter": {"curr_nozzle_temp": 246, "target_nozzle_temp": 245}}
+        self.assertEqual(p._normalize_status(raw)["state"], "Ready")
+
+    def test_http_poll_reports_busy_printer_without_project_status(self):
+        self.api.status.return_value = {"id": 1, "device_status": 1, "is_printing": 2,
+                                        "project": {"name": "Phone holder", "task_id": 12}}
+        self.agent.poll_status_for_page(self.page)
+        message = self.page.post_message.call_args.args[0]
+        self.assertEqual(message["status"]["state"], "Printing")
+        self.assertEqual(message["status"]["file"], "Phone holder")
+        self.assertFalse(message["motion"])
 
     def test_preview_is_scoped_to_job_and_failure_keeps_progress(self):
         raw = {"device_status": 1, "project": {"task_id": 1, "print_status": 1,
