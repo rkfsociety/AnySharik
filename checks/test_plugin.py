@@ -1822,6 +1822,20 @@ class PluginTests(unittest.TestCase):
         self.assertIn("camera-stage.connecting:has(video[hidden])", ui)
         self.assertIn("drying-active", ui)
 
+    def test_camera_chrome_uses_active_theme_tokens(self):
+        ui = p.CloudPage().get_ui()
+        css = ui.split("<style>", 1)[1].split("</style>", 1)[0]
+        self.assertIn('class="camera-idle-icon" aria-hidden="true"', ui)
+        self.assertIn('stroke="currentColor"', ui.split('class="camera-idle-icon"', 1)[1].split("</span>", 1)[0])
+        self.assertIn("border-top-color:var(--accent)", css)
+        self.assertIn("background:var(--accent-soft); border-color:color-mix(in srgb,var(--accent) 50%,var(--panel-edge)); color:var(--accent-text)", css)
+        self.assertIn("object-fit:contain;background:var(--surface-2)", css)
+        self.assertIn(".camera-stage:fullscreen::backdrop { background:var(--canvas); }", css)
+        self.assertNotRegex(css, r'(?m)^[^\n{]*camera[^\n{]*\{[^\n}]*#[0-9a-fA-F]{3,8}\b')
+        for theme in ("dark", "light", "graphite", "nebula", "amber", "forest", "arctic"):
+            self.assertNotIn(f':root[data-anysharik-theme="{theme}"] #card-camera', css)
+            self.assertNotIn(f':root[data-anysharik-theme="{theme}"] .camera-start-panel', css)
+
     def test_axis_grid_and_current_material_swatch(self):
         ui = p.CloudPage().get_ui()
         self.assertIn("grid-area:1/2", ui)

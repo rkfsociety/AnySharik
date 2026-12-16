@@ -1531,36 +1531,34 @@ button.danger.armed:hover:not(:disabled) {
   flex: none;
   border-radius: var(--radius-md);
   overflow: hidden;
-  background: radial-gradient(ellipse at center, var(--accent-soft), transparent 75%), color-mix(in srgb, var(--bg) 65%, black);
+  background: var(--surface-2);
   border: 1px solid var(--border);
 }
 .camera-stage:fullscreen { width: 100%; height: 100%; aspect-ratio: auto;
 }
-.camera-stage:has(video[hidden])::before {
+.camera-stage:fullscreen::backdrop { background:var(--canvas); }
+.camera-stage.connecting:has(video[hidden])::before {
   content: "";
   position: absolute;
   inset: 0;
   margin: auto;
-  width: clamp(50px,3.4vw,86px);
-  height: clamp(50px,3.4vw,86px);
-  transform: translateY(-28%);
-  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23748ba9' stroke-width='1.4' stroke-linejoin='round'%3E%3Crect x='2' y='6' width='13' height='12' rx='3'/%3E%3Cpath d='M15 10l7-4v12l-7-4'/%3E%3C/svg%3E") center/contain no-repeat;
+  transform: translateY(-35%);
 }
-#camera-video {position:absolute;inset:0;display:block;width:100%;height:100%;object-fit:contain;background:#050607}
+#camera-video {position:absolute;inset:0;display:block;width:100%;height:100%;object-fit:contain;background:var(--surface-2)}
 #camera-video[hidden] {display:none}
 .native-camera-row {display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding-top:8px;font-size:12px;color:var(--muted)}
 .native-camera-row button {font-size:12px;}
 .camera-hint {
   position:absolute; top:calc(50% + clamp(16px,1vw,26px)); left:50%;
-  transform:translateX(-50%); color:#b9c9d7; white-space:nowrap;
+  transform:translateX(-50%); color:var(--muted); white-space:nowrap;
   font-size:clamp(12px,.68vw,17px);
 }
 #camera-video:not([hidden]) + .camera-hint, .camera-stage.connecting .camera-hint {display:none}
-#camera-button.cam-overlay {position:absolute;left:16px;bottom:16px;z-index:2;width:42px;height:42px;padding:0;border-radius:50%;background:var(--accent);color:var(--accent-fg);font-size:0;box-shadow:0 2px 12px #0008}
-#camera-button.cam-overlay.stop {background:#ff4747}
+#camera-button.cam-overlay {position:absolute;left:16px;bottom:16px;z-index:2;width:42px;height:42px;padding:0;border-radius:50%;background:var(--accent);color:var(--accent-fg);font-size:0;box-shadow:var(--shadow-card)}
+#camera-button.cam-overlay.stop {background:var(--surface-elevated);color:var(--danger);border-color:var(--danger)}
 #camera-button.cam-overlay::after {content:"▶";font-size:14px}
 #camera-button.cam-overlay.stop::after {content:"■";font-size:13px}
-.camera-fullscreen {position:absolute;right:16px;bottom:16px;z-index:2;width:42px;height:42px;padding:0;border-radius:50%;background:#282b30;color:#fff}
+.camera-fullscreen {position:absolute;right:16px;bottom:16px;z-index:2;width:42px;height:42px;padding:0;border-radius:50%;background:var(--surface-elevated);color:var(--fg)}
 .temperature-history {position:relative}
 #sample-tip {
   position:absolute; z-index:2; pointer-events:none; white-space:pre-line;
@@ -1840,7 +1838,7 @@ input[type="checkbox"] { accent-color:var(--accent); }
 .dashboard-tools > button:not(#language) { padding-inline:14px; }
 #language { min-width:38px; }
 #connection { font-size:clamp(16px,1vw,22px); letter-spacing:-.02em; }
-#card-camera .camera-stage { box-shadow:inset 0 0 0 1px #ffffff0a; }
+#card-camera .camera-stage { box-shadow:inset 0 0 0 1px var(--border); }
 #legend-nozzle { color:color-mix(in srgb,var(--nozzle) 75%,var(--fg)); }
 #legend-bed { color:color-mix(in srgb,var(--bed) 75%,var(--fg)); }
 .history-table col:nth-child(1) { width:40%; }
@@ -2029,16 +2027,17 @@ body .history-filters input:focus,body .history-filters select:focus { outline:2
 #card-materials .dry-chip { font-size:12px; }
 #card-materials .drying-active .dry-chip { background:color-mix(in srgb,var(--warn) 19%,transparent); border:1px solid color-mix(in srgb,var(--warn) 35%,transparent); }
 #card-materials.external .spool-slot { gap:6px clamp(14px,1.8vw,40px); }
-.camera-stage:has(video[hidden]) { background:radial-gradient(ellipse at 50% 45%,#29434475,transparent 66%),repeating-linear-gradient(0deg,#ffffff06 0 1px,transparent 1px 28px),repeating-linear-gradient(90deg,#ffffff06 0 1px,transparent 1px 28px),#151c20; }
-.camera-stage:has(video[hidden])::before { width:clamp(60px,4.2vw,96px); height:clamp(60px,4.2vw,96px); border:1px solid #8ca5b638; border-radius:18px; background-size:50%; background-color:#203039; transform:translateY(-35%); }
-.camera-stage.connecting:has(video[hidden])::before { width:38px; height:38px; background:none; border:3px solid #ffffff25; border-top-color:#6adac4; border-radius:50%; animation:camera-wait 1s linear infinite; }
+.camera-stage:has(video[hidden]) { background:radial-gradient(ellipse at 50% 45%,var(--accent-soft),transparent 66%),repeating-linear-gradient(0deg,color-mix(in srgb,var(--fg) 4%,transparent) 0 1px,transparent 1px 28px),repeating-linear-gradient(90deg,color-mix(in srgb,var(--fg) 4%,transparent) 0 1px,transparent 1px 28px),var(--surface-2); }
+.camera-idle-icon { display:grid; place-items:center; flex:none; width:48px; height:48px; border:1px solid var(--panel-edge); border-radius:var(--radius-md); background:var(--surface-elevated); color:var(--accent-text); }
+.camera-idle-icon svg { display:block; width:24px; height:24px; }
+.camera-stage.connecting:has(video[hidden])::before { width:38px; height:38px; background:none; border:3px solid var(--border-strong); border-top-color:var(--accent); border-radius:50%; animation:camera-wait 1s linear infinite; }
 @keyframes camera-wait { from { transform:translateY(-35%) rotate(0deg); } to { transform:translateY(-35%) rotate(360deg); } }
-.camera-hint,.camera-connecting-hint { position:absolute; top:calc(50% + 24px); left:50%; transform:translateX(-50%); color:#c1d0d9; font-size:clamp(12px,.8vw,16px); text-align:center; width:90%; white-space:normal; }
+.camera-hint,.camera-connecting-hint { position:absolute; top:calc(50% + 24px); left:50%; transform:translateX(-50%); color:var(--muted); font-size:clamp(12px,.8vw,16px); text-align:center; width:90%; white-space:normal; }
 .camera-connecting-hint { display:none; }
 .camera-stage.connecting:has(video[hidden]) .camera-connecting-hint { display:block; }
-#camera-button.cam-overlay { width:46px; height:46px; border:1px solid #ffffff26; }
-#camera-button.cam-overlay.stop { background:#b82e40; }
-.camera-fullscreen { width:46px; height:46px; border:1px solid #ffffff26; background:#202b33dd; }
+#camera-button.cam-overlay { width:46px; height:46px; border:1px solid var(--panel-edge); }
+#camera-button.cam-overlay.stop:hover:not(:disabled) { background:color-mix(in srgb,var(--danger) 12%,var(--surface-elevated)); border-color:var(--danger); }
+.camera-fullscreen { width:46px; height:46px; border:1px solid var(--panel-edge); background:var(--surface-elevated); }
 @media(prefers-reduced-motion:reduce) { .camera-stage.connecting:has(video[hidden])::before { animation:none; } }
 /* A Full HD display has less usable height inside the Orca tab.
    Use the WebView viewport, not monitor resolution; retain natural layout
@@ -2133,13 +2132,12 @@ body .history-filters input:focus,body .history-filters select:focus { outline:2
 .quick-grid button:hover { color:var(--fg); }
 #card-camera .camera-stage:not(:fullscreen) { width:100%; min-height:140px; height:auto; flex:1 0 auto; aspect-ratio:16/9; margin:0; }
 #card-camera .card-head { gap:6px; }
-#card-camera .camera-stage:has(video[hidden])::before { transform:translateY(-65%); width:48px; height:48px; border-radius:12px; }
 #card-camera .camera-stage.connecting:has(video[hidden])::before { width:36px; height:36px; transform:translateY(-35%); }
-.camera-start-panel { position:absolute; inset:0; display:none; align-items:center; justify-content:center; flex-direction:column; padding-top:66px; gap:6px; color:#b9c9d7; font-size:11px; text-align:center; }
+.camera-start-panel { position:absolute; inset:0; display:none; align-items:center; justify-content:center; flex-direction:column; padding:8px; gap:6px; color:var(--muted); font-size:11px; text-align:center; }
 .camera-stage:has(video[hidden]):not(.connecting) .camera-start-panel { display:flex; }
-body .camera-start-button { display:inline-flex; align-items:center; gap:6px; background:#174c4b; border-color:#368a84; color:#e4fffa; padding:7px 12px; font-size:13px; border-radius:8px; }
+body .camera-start-button { display:inline-flex; align-items:center; gap:6px; background:var(--accent-soft); border-color:color-mix(in srgb,var(--accent) 50%,var(--panel-edge)); color:var(--accent-text); padding:7px 12px; font-size:13px; border-radius:8px; }
 .camera-stage:has(video[hidden]):not(.connecting) #camera-button { visibility:hidden; }
-.camera-stage:fullscreen .camera-start-panel { padding-top:90px; }
+body .camera-start-button:hover:not(:disabled) { background:color-mix(in srgb,var(--accent) 18%,var(--surface-2)); border-color:var(--accent); }
 .camera-stage #camera-video { object-fit:contain; }
 .card-info .device-card-body { gap:8px; }
 .card-info .device-preview { width:58px; height:66px; padding:4px; }
@@ -2277,9 +2275,9 @@ body .camera-start-button { display:inline-flex; align-items:center; gap:6px; ba
 .ready-actions button { min-height:32px; display:flex; align-items:center; justify-content:center; gap:7px; padding:5px 8px; font-size:12px; }
 .ready-actions .ready-primary { background:var(--accent-soft); border-color:color-mix(in srgb,var(--accent) 45%,var(--panel-edge)); color:var(--accent-text); font-weight:650; }
 .card-job[data-state="ready"] .job-body { margin-bottom:8px; }
-.camera-format { position:absolute; top:10px; left:10px; z-index:2; padding:4px 8px; border-radius:6px; background:#101a23d9; border:1px solid #ffffff25; color:#e7f2f7; font-size:11px; font-variant-numeric:tabular-nums; pointer-events:none; }
+.camera-format { position:absolute; top:10px; left:10px; z-index:2; padding:4px 8px; border-radius:6px; background:var(--surface-elevated); border:1px solid var(--panel-edge); color:var(--fg); font-size:11px; font-variant-numeric:tabular-nums; pointer-events:none; }
 .camera-format[hidden] { display:none; }
-#card-camera .camera-stage { box-shadow:inset 0 0 0 1px #ffffff0a,0 6px 16px #00000018; }
+#card-camera .camera-stage { box-shadow:var(--shadow-card); }
 .camera-start-panel { gap:8px; }
 body .camera-start-button { padding:9px 15px; }
 #card-axis .axis-group { background:color-mix(in srgb,var(--surface-2) 85%,var(--surface)); }
@@ -2332,8 +2330,6 @@ html body { background:radial-gradient(ellipse at 42% -20%,var(--accent-soft),tr
 .ready-actions .ready-primary { box-shadow:0 0 14px var(--accent-soft); }
 .appearance-settings { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; }
 .appearance-settings select { max-width:100%; min-width:0; border:1px solid var(--panel-edge); border-radius:var(--radius-sm); background:var(--surface-2); color:var(--fg); padding:6px 8px; }
-:root[data-anysharik-theme="light"] .camera-start-panel { color:#b9c9d7; }
-:root[data-anysharik-theme="light"] #card-camera .camera-stage { background:#15232f; }
 :root[data-anysharik-theme="dark"] .card-temps .control-tile .metric-val { text-shadow:0 1px 5px #00000030; }
 @media(prefers-reduced-motion:reduce) { .printer-item,.card,.brand-mark { transition:none; } }
 .sidebar-foot .panel-settings-button {
@@ -2355,7 +2351,6 @@ html body { background:radial-gradient(ellipse at 42% -20%,var(--accent-soft),tr
 .theme-swatches { display:grid; grid-template-columns:repeat(6,1fr); gap:5px; margin:4px 0 6px; }
 .theme-swatches i { height:19px; border:1px solid var(--panel-edge); border-radius:5px; }
 .sidebar .brand-mark { background:linear-gradient(145deg,var(--accent),var(--accent-text)); color:var(--accent-fg); border-color:var(--panel-edge); box-shadow:0 0 16px var(--accent-soft); }
-:root[data-anysharik-theme="arctic"] #card-camera .camera-stage { background:#15232f; }
 :root[data-anysharik-motion="reduced"] *, :root[data-anysharik-motion="reduced"] *::before, :root[data-anysharik-motion="reduced"] *::after { animation:none !important; transition:none !important; }
 :root[data-anysharik-camera-fit="cover"] #card-camera .camera-stage:not(:fullscreen) #camera-video { object-fit:cover; }
 :root[data-anysharik-camera-info="hide"] #camera-format { display:none !important; }
@@ -2535,6 +2530,7 @@ html body { background:radial-gradient(ellipse at 42% -20%,var(--accent-soft),tr
           <video id="camera-video" playsinline autoplay muted hidden></video>
           <span id="camera-format" class="camera-format" hidden></span>
           <div class="camera-start-panel">
+            <span class="camera-idle-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><rect x="2" y="6" width="13" height="12" rx="3"/><path d="M15 10l7-4v12l-7-4"/></svg></span>
             <button type="button" class="camera-start-button" onclick="toggleCamera()"><svg width="19" height="19" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="m8 5 12 7-12 7z"/></svg><span>Start camera</span></button>
             <span>Live view from the printer</span>
           </div>
