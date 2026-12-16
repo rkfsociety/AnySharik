@@ -95,8 +95,41 @@ def main():
         assert page.evaluate("() => document.documentElement.dataset.anysharikTheme") == "light"
         assert page.evaluate(theme_values) != initial_theme
         assert page.evaluate("() => localStorage.getItem('anysharik.theme')") == "light"
-        page.locator("#appearance-theme").select_option("dark")
+        palettes = {tuple(initial_theme)}
+        for theme in ("light", "graphite", "nebula", "amber", "forest", "arctic"):
+            page.locator("#appearance-theme").select_option(theme)
+            palette = tuple(page.evaluate(theme_values))
+            assert palette not in palettes
+            palettes.add(palette)
+            assert page.evaluate("() => localStorage.getItem('anysharik.theme')") == theme
+        assert page.evaluate("""() => {
+            window.demoMessages=[];
+            setPanelPreference('density','compact');
+            setPanelPreference('motion','reduced');
+            setPanelPreference('cameraFit','cover');
+            setPanelPreference('cameraInfo','hide');
+            setPanelPreference('chart','30');
+            plotTemperatures();
+            if(q('chart-period').textContent!=='30 min' || TEMPERATURE_SAMPLE_LIMIT!==1801) return false;
+            if(getComputedStyle(q('camera-video')).objectFit!=='cover') return false;
+            if(getComputedStyle(q('camera-format')).display!=='none') return false;
+            if(getComputedStyle(q('panel-settings-modal').querySelector('.modal')).animationName!=='none') return false;
+            if(document.documentElement.dataset.anysharikDensity!=='compact') return false;
+            if(localStorage.getItem('anysharik.chart')!=='30') return false;
+            setPanelPreference('chart','5');
+            if(TEMPERATURE_SAMPLE_LIMIT!==301 || samples.some(s=>s.at<Date.now()-300000)) return false;
+            setPanelPreference('chart','999');
+            if(TEMPERATURE_SAMPLE_LIMIT!==301) return false;
+            resetPanelSettings();
+            return TEMPERATURE_SAMPLE_LIMIT===601 && demoMessages.length===0 &&
+                document.documentElement.dataset.anysharikTheme==='dark' &&
+                document.documentElement.dataset.anysharikDensity==='normal';
+        }"""), "Display preferences apply, validate, persist and reset without printer commands"
         assert page.evaluate(theme_values) == initial_theme
+        page.locator("#settings-language").select_option("ru")
+        assert page.locator("#panel-settings-title").inner_text() == "Настройки панели"
+        page.locator("#settings-language").select_option("en")
+        assert page.locator("#panel-settings-title").inner_text() == "Panel settings"
         page.keyboard.press("Escape")
         assert page.locator("#panel-settings-modal").is_hidden()
         assert page.locator("#panel-settings-button").evaluate("(el) => el === document.activeElement")

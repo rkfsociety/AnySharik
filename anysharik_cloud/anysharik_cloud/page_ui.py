@@ -4,7 +4,23 @@ PAGE = r"""<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <script>
-try { if (localStorage.getItem("anysharik.theme") === "light") document.documentElement.dataset.anysharikTheme = "light"; } catch (_) {}
+// Apply validated local preferences before the first paint.
+const panelChoices = Object.freeze({
+  theme:["dark","light","graphite","nebula","amber","forest","arctic"],
+  density:["normal","compact"], motion:["system","reduced"],
+  cameraFit:["contain","cover"], cameraInfo:["show","hide"],
+  chart:["5","10","30"]
+});
+const panelDefaults = Object.freeze({theme:"dark",density:"normal",motion:"system",
+  cameraFit:"contain",cameraInfo:"show",chart:"10"});
+const panelPrefs = {...panelDefaults};
+for (const key of Object.keys(panelDefaults)) {
+  try {
+    const saved=localStorage.getItem("anysharik."+key);
+    if(panelChoices[key].includes(saved)) panelPrefs[key]=saved;
+  } catch (_) {}
+  document.documentElement.dataset["anysharik"+key[0].toUpperCase()+key.slice(1)]=panelPrefs[key];
+}
 </script>
 <style>
 :root {
@@ -71,6 +87,46 @@ try { if (localStorage.getItem("anysharik.theme") === "light") document.document
   --shadow-card:0 4px 16px #2c496510,inset 0 1px #ffffffb0;
   --shadow-popover:0 12px 32px #263e5929;
   --shadow-modal:0 24px 80px #263e5944;
+}
+:root[data-anysharik-theme="graphite"] {
+  
+  --bg:#101113; --canvas:#101113; --surface:#191c20; --surface-2:#23272c;
+  --surface-elevated:#30363d; --surface-hover:#30363d; --fg:#f0f3f6; --muted:#aab4bf;
+  --accent:#7cb5ff; --accent-text:#a9d0ff; --accent-fg:#102136; --accent-soft:#7cb5ff1a;
+  --panel-edge:#aab4bf38; --border:#aab4bf20; --border-strong:#aab4bf45;
+  --nozzle:#ffb984; --bed:#79d9ff;
+}
+:root[data-anysharik-theme="nebula"] {
+  
+  --bg:#141020; --canvas:#141020; --surface:#211a31; --surface-2:#2d2441;
+  --surface-elevated:#403251; --surface-hover:#403251; --fg:#f2ecff; --muted:#bcb0d2;
+  --accent:#b69aff; --accent-text:#d6c6ff; --accent-fg:#25163f; --accent-soft:#b69aff1a;
+  --panel-edge:#bcb0d238; --border:#bcb0d220; --border-strong:#bcb0d245;
+  --nozzle:#ffbd87; --bed:#80d7ee;
+}
+:root[data-anysharik-theme="amber"] {
+  
+  --bg:#17130e; --canvas:#17130e; --surface:#241c15; --surface-2:#33271c;
+  --surface-elevated:#433427; --surface-hover:#433427; --fg:#f9eee0; --muted:#c6b39a;
+  --accent:#edb565; --accent-text:#ffcd8b; --accent-fg:#34200a; --accent-soft:#edb5651a;
+  --panel-edge:#c6b39a38; --border:#c6b39a20; --border-strong:#c6b39a45;
+  --nozzle:#ff9674; --bed:#84d2e8;
+}
+:root[data-anysharik-theme="forest"] {
+  
+  --bg:#101b18; --canvas:#101b18; --surface:#182a23; --surface-2:#22382f;
+  --surface-elevated:#2d473c; --surface-hover:#2d473c; --fg:#e5f5ec; --muted:#acc7b8;
+  --accent:#6bd6a3; --accent-text:#a0f1c5; --accent-fg:#092a1b; --accent-soft:#6bd6a31a;
+  --panel-edge:#acc7b838; --border:#acc7b820; --border-strong:#acc7b845;
+  --nozzle:#ffb17a; --bed:#82d2eb;
+}
+:root[data-anysharik-theme="arctic"] {
+  color-scheme:light; --ok:#18754f; --warn:#85530e; --danger:#ac3241; --danger-soft:#ac324110; --shadow-card:0 4px 16px #2c496510; --shadow-modal:0 24px 80px #263e5944;
+  --bg:#e8eef6; --canvas:#e8eef6; --surface:#f9fcff; --surface-2:#edf3fa;
+  --surface-elevated:#dfe9f6; --surface-hover:#dfe9f6; --fg:#20364c; --muted:#526b83;
+  --accent:#2863b2; --accent-text:#225ba8; --accent-fg:#ffffff; --accent-soft:#2863b21a;
+  --panel-edge:#526b8338; --border:#526b8320; --border-strong:#526b8345;
+  --nozzle:#a44b12; --bed:#087591;
 }
 * {
   box-sizing: border-box;
@@ -2288,6 +2344,32 @@ html body { background:radial-gradient(ellipse at 42% -20%,var(--accent-soft),tr
 }
 .sidebar-foot .panel-settings-button:hover { color:var(--fg); background:var(--surface-2); border-color:var(--panel-edge); }
 .sidebar-foot .panel-settings-button svg { color:var(--accent-text); flex:none; }
+/* Display preferences affect presentation only. */
+#panel-settings-modal .modal { max-width:620px; }
+.settings-section { border:1px solid var(--panel-edge); border-radius:var(--radius-md); padding:10px 12px; margin-bottom:10px; background:var(--surface-2); }
+.settings-section h3 { margin:0 0 6px; font-size:14px; color:var(--accent-text); }
+.settings-section .appearance-settings { padding:5px 0; gap:6px; min-height:32px; }
+.settings-section .appearance-settings label { flex:1 1 155px; color:var(--fg); font-size:13px; }
+.settings-section select { flex:0 1 235px; }
+.settings-section p { margin:6px 0 0; font-size:12px; }
+.theme-swatches { display:grid; grid-template-columns:repeat(6,1fr); gap:5px; margin:4px 0 6px; }
+.theme-swatches i { height:19px; border:1px solid var(--panel-edge); border-radius:5px; }
+.sidebar .brand-mark { background:linear-gradient(145deg,var(--accent),var(--accent-text)); color:var(--accent-fg); border-color:var(--panel-edge); box-shadow:0 0 16px var(--accent-soft); }
+:root[data-anysharik-theme="arctic"] #card-camera .camera-stage { background:#15232f; }
+:root[data-anysharik-motion="reduced"] *, :root[data-anysharik-motion="reduced"] *::before, :root[data-anysharik-motion="reduced"] *::after { animation:none !important; transition:none !important; }
+:root[data-anysharik-camera-fit="cover"] #card-camera .camera-stage:not(:fullscreen) #camera-video { object-fit:cover; }
+:root[data-anysharik-camera-info="hide"] #camera-format { display:none !important; }
+@media(min-width:1181px) {
+  :root[data-anysharik-density="compact"] .main { padding-block:6px; gap:6px; }
+  :root[data-anysharik-density="compact"] .grid,
+  :root[data-anysharik-density="compact"] .machine-group,
+  :root[data-anysharik-density="compact"] .analytics-row { gap:6px; }
+  :root[data-anysharik-density="compact"] .grid > .card,
+  :root[data-anysharik-density="compact"] .monitor-group > .card,
+  :root[data-anysharik-density="compact"] .machine-group > .card,
+  :root[data-anysharik-density="compact"] .analytics-row > .card { padding-block:6px; }
+  :root[data-anysharik-density="compact"] .card-head { margin-bottom:5px; }
+}
 </style>
 </head>
 <body>
@@ -2634,11 +2716,11 @@ html body { background:radial-gradient(ellipse at 42% -20%,var(--accent-soft),tr
       <div class="card-head">
         <span class="card-title">Temperature history</span>
         <div class="legend"><span id="legend-nozzle">Nozzle</span><span id="legend-bed">Hotbed</span></div>
-        <span class="pill">10 min</span>
+        <span class="pill" id="chart-period">10 min</span>
       </div>
       <canvas id="plot"></canvas>
       <output id="sample-tip" hidden></output>
-      <div class="chart-range"><span>−10 min</span><span>−5 min</span><span>Now</span></div>
+      <div class="chart-range"><span id="chart-start">−10 min</span><span id="chart-middle">−5 min</span><span>Now</span></div>
     </section>
     <section class="card quick-actions" aria-label="Quick actions">
       <div class="card-head"><span class="card-title">Quick actions</span></div>
@@ -2856,15 +2938,47 @@ html body { background:radial-gradient(ellipse at 42% -20%,var(--accent-soft),tr
       <h2 id="panel-settings-title">Panel settings</h2>
       <button class="banner-close" onclick="closePanelSettings()" title="Close">&times;</button>
     </div>
-    <div class="permission-note appearance-settings">
-      <label for="appearance-theme"><strong>Panel appearance</strong></label>
-      <select id="appearance-theme" onchange="setPanelTheme(this.value)">
-        <option value="dark">Mission Control dark</option>
-        <option value="light">Mission Control light</option>
-      </select>
+    <div class="settings-section">
+      <h3>Appearance</h3>
+      <div class="appearance-settings">
+        <label for="appearance-theme">Panel appearance</label>
+        <select id="appearance-theme" onchange="setPanelTheme(this.value)">
+          <option value="dark">Mission Control dark</option>
+          <option value="light">Mission Control light</option>
+          <option value="graphite">Graphite</option>
+          <option value="nebula">Nebula</option>
+          <option value="amber">Amber</option>
+          <option value="forest">Forest</option>
+          <option value="arctic">Arctic</option>
+        </select>
+      </div>
+      <div class="theme-swatches" aria-label="Theme preview">
+        <i style="background:var(--canvas)"></i><i style="background:var(--surface)"></i>
+        <i style="background:var(--surface-elevated)"></i><i style="background:var(--accent)"></i>
+        <i style="background:var(--nozzle)"></i><i style="background:var(--bed)"></i>
+      </div>
+      <div class="appearance-settings"><label for="settings-density">Interface density</label>
+        <select id="settings-density" onchange="setPanelPreference('density',this.value)"><option value="normal">Standard</option><option value="compact">Compact</option></select></div>
+      <div class="appearance-settings"><label for="settings-motion">Animations</label>
+        <select id="settings-motion" onchange="setPanelPreference('motion',this.value)"><option value="system">System preference</option><option value="reduced">Reduced motion</option></select></div>
+      <div class="appearance-settings"><label for="settings-language">Interface language</label>
+        <select id="settings-language" onchange="if(russian !== (this.value==='ru')) switchLanguage()"><option value="en">English</option><option value="ru">Русский</option></select></div>
+    </div>
+    <div class="settings-section">
+      <h3>Camera</h3>
+      <div class="appearance-settings"><label for="settings-camera-fit">Video scaling</label>
+        <select id="settings-camera-fit" onchange="setPanelPreference('cameraFit',this.value)"><option value="contain">Entire frame</option><option value="cover">Fill viewport (crop)</option></select></div>
+      <div class="appearance-settings"><label for="settings-camera-info">Frame resolution label</label>
+        <select id="settings-camera-info" onchange="setPanelPreference('cameraInfo',this.value)"><option value="show">Show</option><option value="hide">Hide</option></select></div>
+    </div>
+    <div class="settings-section">
+      <h3>Telemetry</h3>
+      <div class="appearance-settings"><label for="settings-chart">Temperature history interval</label>
+        <select id="settings-chart" onchange="setPanelPreference('chart',this.value)"><option value="5">5 min</option><option value="10">10 min</option><option value="30">30 min</option></select></div>
+      <p>Longer history accumulates after selection. Changing the interval never sends printer commands.</p>
     </div>
     <p>Changes apply immediately and are saved on this device.</p>
-    <div class="modal-actions"><button class="primary" onclick="closePanelSettings()">Done</button></div>
+    <div class="modal-actions"><button type="button" onclick="resetPanelSettings()">Reset appearance and display</button><button class="primary" onclick="closePanelSettings()">Done</button></div>
   </div>
 </div>
 <div id="account-modal" class="modal-backdrop" onclick="if(event.target===this)closeAccountModal()">
@@ -2906,6 +3020,12 @@ const q = id => document.getElementById(id);
 const ru = {
   "Done":"Готово",
   "Quick actions":"Быстрые действия","Diagnostics":"Диагностика",
+  "Appearance":"Внешний вид","Graphite":"Графит","Nebula":"Туманность","Amber":"Янтарь","Forest":"Лес","Arctic":"Арктика",
+  "Interface density":"Плотность интерфейса","Standard":"Стандартная","Compact":"Компактная","Animations":"Анимации","System preference":"Как в системе","Reduced motion":"Минимум анимаций",
+  "Interface language":"Язык интерфейса","Video scaling":"Масштабирование видео","Entire frame":"Весь кадр","Fill viewport (crop)":"Заполнить область (обрезка)",
+  "Frame resolution label":"Разрешение кадра","Show":"Показывать","Hide":"Скрывать","Telemetry":"Телеметрия","Temperature history interval":"Период истории температур",
+  "5 min":"5 мин","30 min":"30 мин","Longer history accumulates after selection. Changing the interval never sends printer commands.":"История накапливается после выбора периода. Изменение периода не отправляет команды принтеру.",
+  "Reset appearance and display":"Сбросить оформление и отображение",
   "Panel settings":"Настройки панели","Changes apply immediately and are saved on this device.":"Изменения применяются сразу и сохраняются на этом устройстве.",
   "Panel appearance":"Оформление панели","Mission Control dark":"Mission Control · тёмная","Mission Control light":"Mission Control · светлая",
   "Control settings":"Настройки управления","Choose a cloud file":"Выбрать файл для печати",
@@ -3086,6 +3206,7 @@ function switchLanguage() {
   updateMotion();
   showTransport();
   if (q("history-modal").classList.contains("open")) renderHistory();
+  q("settings-language").value=russian?"ru":"en";
 }
 const MATERIAL_TYPES = ["PLA", "PLA+", "PLA Silk", "PETG", "ABS", "ASA", "TPU", "PA", "PC", "Empty"];
 const SWATCHES = ["#28302A","#F2F4F7","#EEDEC9","#B6BCC4","#858A94","#D91E18","#DF4C73","#F493A7","#F36D21","#F2B705","#784B32","#5BA64B","#1E54A8","#42BCE6"];
@@ -3665,15 +3786,32 @@ function openDeviceDiagnostics() {
   q("support-diagnostics").open=true;
   requestDiagnostics();
 }
-function setPanelTheme(value) {
-  const theme=value==="light"?"light":"dark";
-  document.documentElement.dataset.anysharikTheme=theme;
-  q("appearance-theme").value=theme;
-  try { localStorage.setItem("anysharik.theme",theme); } catch (_) {}
+const panelControlIds={theme:"appearance-theme",density:"settings-density",motion:"settings-motion",
+  cameraFit:"settings-camera-fit",cameraInfo:"settings-camera-info",chart:"settings-chart"};
+function syncPanelSettings() {
+  for(const [key,id] of Object.entries(panelControlIds)) q(id).value=panelPrefs[key];
+  q("settings-language").value=russian?"ru":"en";
+}
+function setPanelPreference(key,value) {
+  if(!Object.hasOwn(panelDefaults,key) || !panelChoices[key].includes(value)) return;
+  panelPrefs[key]=value;
+  document.documentElement.dataset["anysharik"+key[0].toUpperCase()+key.slice(1)]=value;
+  q(panelControlIds[key]).value=value;
+  try { localStorage.setItem("anysharik."+key,value); } catch (_) {}
+  if(key==="chart") {
+    TEMPERATURE_WINDOW_MS=Number(value)*60000;
+    TEMPERATURE_SAMPLE_LIMIT=Number(value)*60+1;
+    pruneTemperatures(Date.now());
+  }
   scheduleTemperaturePlot();
 }
+function setPanelTheme(value) { setPanelPreference("theme",value); }
+function resetPanelSettings() {
+  for(const [key,value] of Object.entries(panelDefaults)) setPanelPreference(key,value);
+  syncPanelSettings();
+}
 function openPanelSettings() {
-  q("appearance-theme").value=document.documentElement.dataset.anysharikTheme==="light"?"light":"dark";
+  syncPanelSettings();
   q("panel-settings-modal").classList.add("open");
   q("appearance-theme").focus();
 }
@@ -4520,8 +4658,8 @@ function renderStatus(s, isMqtt) {
 }
 
 const samples = [];
-const TEMPERATURE_WINDOW_MS = 600000;
-const TEMPERATURE_SAMPLE_LIMIT = 601;
+let TEMPERATURE_WINDOW_MS = Number(panelPrefs.chart)*60000;
+let TEMPERATURE_SAMPLE_LIMIT = Number(panelPrefs.chart)*60+1;
 function recordTemperature(at, nozzle, bed) {
   const reading = value => typeof value === "number" && Number.isFinite(value) ? value : null;
   const sample = {at, nozzle:reading(nozzle), bed:reading(bed)};
@@ -4562,7 +4700,7 @@ function showSample() {
   if (pointerX == null || !samples.length || !plotScale) return;
   const rect = plot.getBoundingClientRect();
   const x = (pointerX - rect.left) * plot.clientWidth / rect.width;
-  const at = plotScale.from + (x - plotScale.left) / plotScale.width * 600000;
+  const at = plotScale.from + (x - plotScale.left) / plotScale.width * TEMPERATURE_WINDOW_MS;
   const nearest = samples.reduce((a,b) => Math.abs(a.at-at) < Math.abs(b.at-at) ? a : b);
   if (x < plotScale.left || Math.abs(nearest.at-at) > 10000) return;
   const temp = value => value == null ? "—" :
@@ -4589,6 +4727,11 @@ function plotTemperatures() {
   ctx.setTransform(pixelWidth/w,0,0,pixelHeight/h,0,0);
   ctx.clearRect(0,0,w,h);
   const now = Date.now(), from = now - TEMPERATURE_WINDOW_MS;
+  const minutes=TEMPERATURE_WINDOW_MS/60000, unit=russian?" мин":" min";
+  const fmt=value=>value.toLocaleString(russian?"ru":"en",{maximumFractionDigits:1})+unit;
+  setText("chart-period",fmt(minutes));
+  setText("chart-start","−"+fmt(minutes));
+  setText("chart-middle","−"+fmt(minutes/2));
   pruneTemperatures(now);
   const max = Math.max(40, ...samples.map(s => Math.ceil(Math.max(s.nozzle||0,s.bed||0)/20)*20));
   const y = value => h-9-value/max*(h-18);
@@ -4631,7 +4774,7 @@ function plotTemperatures() {
     }
     for(const sample of samples) {
       if(sample[key]==null) {finishSegment();continue;}
-      const x=left+(sample.at-from)/600000*plotScale.width;
+      const x=left+(sample.at-from)/TEMPERATURE_WINDOW_MS*plotScale.width;
       const top=y(sample[key]);
       if(!prev || sample.at-prev.at>20000) {
         finishSegment();
