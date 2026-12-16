@@ -2211,6 +2211,43 @@ body .camera-start-button { display:inline-flex; align-items:center; gap:6px; ba
   .analytics-row .card { padding-block:6px; }
   .analytics-row #plot { height:60px; }
 }
+/* Mission Control polish: a calmer instrument palette and useful idle state. */
+:root[data-orca-theme="dark"] {
+  --canvas:#0d171e;
+  --surface:color-mix(in srgb,#14232d 84%,var(--bg));
+  --surface-2:color-mix(in srgb,var(--surface) 92%,var(--fg));
+  --surface-elevated:color-mix(in srgb,var(--surface) 86%,var(--fg));
+  --panel-edge:color-mix(in srgb,#8aaebd 24%,transparent);
+  --accent:#17a99f;
+  --accent-text:#7ce6df;
+}
+.ready-actions { display:grid; grid-template-columns:1fr; gap:5px; flex:none; }
+.ready-actions[hidden] { display:none; }
+.ready-actions button { min-height:32px; display:flex; align-items:center; justify-content:center; gap:7px; padding:5px 8px; font-size:12px; }
+.ready-actions .ready-primary { background:var(--accent-soft); border-color:color-mix(in srgb,var(--accent) 45%,var(--panel-edge)); color:var(--accent-text); font-weight:650; }
+.card-job[data-state="ready"] .job-body { margin-bottom:8px; }
+.camera-format { position:absolute; top:10px; left:10px; z-index:2; padding:4px 8px; border-radius:6px; background:#101a23d9; border:1px solid #ffffff25; color:#e7f2f7; font-size:11px; font-variant-numeric:tabular-nums; pointer-events:none; }
+.camera-format[hidden] { display:none; }
+#card-camera .camera-stage { box-shadow:inset 0 0 0 1px #ffffff0a,0 6px 16px #00000018; }
+.camera-start-panel { gap:8px; }
+body .camera-start-button { padding:9px 15px; }
+#card-axis .axis-group { background:color-mix(in srgb,var(--surface-2) 85%,var(--surface)); }
+#card-axis .dpad-home { border-color:color-mix(in srgb,var(--accent) 70%,var(--panel-edge)); }
+#card-axis .dpad-btn,#card-axis .z-rail button { font-size:14px; }
+@supports (width:1cqh) {
+  @media(min-width:1181px) and (max-height:1100px) {
+    #card-axis .axis-group { container-type:size; min-height:124px; }
+    #card-axis .dpad { width:min(72%,clamp(104px,calc(100cqh - 8px),176px)); }
+    #card-axis .z-rail { width:min(65%,144px); }
+    #card-axis .z-rail button { min-height:clamp(28px,calc((100cqh - 12px)/3),46px); }
+  }
+  @media(min-width:1181px) and (max-height:900px) {
+    #card-axis .axis-group { min-height:116px; }
+  }
+  @media(min-width:1181px) and (max-height:800px) {
+    #card-axis .axis-group { min-height:110px; }
+  }
+}
 </style>
 </head>
 <body>
@@ -2339,6 +2376,13 @@ body .camera-start-button { display:inline-flex; align-items:center; gap:6px; ba
             <div class="metric-sub" id="last-update">Waiting for status</div>
           </div>
         </div>
+        <div id="ready-actions" class="ready-actions" hidden>
+          <button type="button" class="ready-primary" onclick="openHistoryModal('files')">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M3 6h7l2 3h9v12H3z"/><path d="m10 12 5 3-5 3z"/></svg>
+            <span>Choose a cloud file</span>
+          </button>
+          <button type="button" onclick="openHistoryModal()"><span>Open print history</span></button>
+        </div>
         <div id="job-details" class="job-stats" hidden>
           <div class="job-stat"><span>Layers</span><strong id="job-layers">—</strong></div>
           <div class="job-stat"><span>Remaining</span><strong id="job-remaining">—</strong></div>
@@ -2363,6 +2407,7 @@ body .camera-start-button { display:inline-flex; align-items:center; gap:6px; ba
         <div class="card-head"><span class="card-title">Camera</span><span id="camera-state">Camera stopped</span></div>
         <div class="camera-stage">
           <video id="camera-video" playsinline autoplay muted hidden></video>
+          <span id="camera-format" class="camera-format" hidden></span>
           <div class="camera-start-panel">
             <button type="button" class="camera-start-button" onclick="toggleCamera()"><svg width="19" height="19" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="m8 5 12 7-12 7z"/></svg><span>Start camera</span></button>
             <span>Live view from the printer</span>
@@ -2799,6 +2844,8 @@ body .camera-start-button { display:inline-flex; align-items:center; gap:6px; ba
 const q = id => document.getElementById(id);
 const ru = {
   "Quick actions":"Быстрые действия","Diagnostics":"Диагностика",
+  "Control settings":"Настройки управления","Choose a cloud file":"Выбрать файл для печати",
+  "Open print history":"Открыть историю печати",
   "Live view from the printer":"Прямой эфир с принтера",
   "Connection diagnostics":"Диагностика соединения",
   "Local report without account or printer identifiers.":"Локальный отчёт без идентификаторов аккаунта и принтера.",
@@ -4146,6 +4193,8 @@ function renderPrinters() {
   document.querySelectorAll(".device-preview use").forEach(icon => icon.setAttribute("href", art));
   const hasPrinter = !!chosen;
   const isOnline = !!(chosen && chosen.online);
+  q("quick-controls").disabled = !app.auth || !isOnline;
+  if (!app.auth || !isOnline) q("ready-actions").hidden = true;
   if (!isOnline) {
     q("job-controls").style.display = "none";
   }
@@ -4301,6 +4350,7 @@ function renderStatus(s, isMqtt) {
   q("btn-cancel").disabled = !isActiveJob;
   const ring = q("progress-ring");
   const ready = isOnline && !isActiveJob && !progress && ["idle","ready"].includes(lower);
+  q("ready-actions").hidden = !(ready && app.auth);
   ring.style.setProperty("--p", isOnline ? progress : 0);
   ring.setAttribute("aria-valuenow",String(isOnline ? progress : 0));
   ring.setAttribute("aria-label",t("Print progress"));
@@ -4778,12 +4828,20 @@ setInterval(()=>{
       orca.postMessage({action:"camera_native_frame",device_id:app.selected,session_id:cameraSid,frame});
   } catch (_) { /* A hidden or unavailable WebRTC frame is not shared. */ }
 },1000);
+function updateCameraFormat() {
+  const video=q("camera-video"), label=q("camera-format");
+  const visible=!!(cameraPc && cameraSid && !video.hidden && video.videoWidth && video.videoHeight);
+  label.hidden=!visible;
+  if(visible) label.textContent=video.videoWidth+" × "+video.videoHeight;
+}
+q("camera-video").addEventListener("resize",updateCameraFormat);
 q("camera-video").addEventListener("playing", () => {
   if (!cameraPc || !cameraSid || q("camera-video").hidden) return;
   clearTimeout(cameraTimer);
   cameraTimer=null;
   q("camera-state").classList.add("live");
   q("camera-state").textContent = t("Live");
+  updateCameraFormat();
   q("native-camera-button").disabled = false;
 });
 function toggleCamera(){
@@ -4876,6 +4934,7 @@ function stopCamera(){
     pc.close();
   }
   video.srcObject=null; video.hidden=true;
+  updateCameraFormat();
   q("camera-button").classList.remove("stop");
   q("camera-button").textContent=q("camera-button").title=t("Start camera");
   q("camera-state").textContent=t("Camera stopped");

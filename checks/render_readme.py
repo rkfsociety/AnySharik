@@ -263,6 +263,20 @@ def main():
                 return job.top===camera.top && job.right<=camera.left+1 &&
                     device.bottom<=instruments.top+1 && camera.width>=job.width;
             }"""), "Mission Control layout groups print, camera and instruments"
+        assert page.locator("#quick-controls").inner_text() == "Настройки управления"
+        # Ready state offers existing cloud browsing, never a direct print command.
+        page.evaluate("data => window.demoReceive(data)", dict(DEMO,
+            status=dict(DEMO["status"], state="Ready", progress=0, file="")))
+        assert page.locator("#ready-actions").is_visible()
+        page.evaluate("""() => {
+            window.demoMessages=[];
+            q("ready-actions").querySelector("button").click();
+        }""")
+        assert page.locator("#history-modal").is_visible()
+        assert page.evaluate("() => app.historyMode === 'files'")
+        page.evaluate("() => closeHistoryModal()")
+        page.evaluate("data => window.demoReceive(data)", compact)
+        assert not page.locator("#ready-actions").is_visible()
         page.evaluate("() => openDeviceDiagnostics()")
         assert page.locator("#support-diagnostics").evaluate("(el) => el.open")
         page.evaluate("() => closeAccountModal()")
