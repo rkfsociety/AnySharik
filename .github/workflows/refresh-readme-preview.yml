@@ -48,3 +48,36 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git commit -m "docs: refresh actual AnySharik UI preview"
           git push origin HEAD:main
+
+  cleanup-runs:
+    needs: preview
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - name: Keep only the latest successful README preview
+        shell: python
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          import json
+          import os
+          import subprocess
+
+          endpoint = "repos/" + os.environ["GITHUB_REPOSITORY"] + "/actions/runs"
+          current = int(os.environ["GITHUB_RUN_ID"])
+          workflow = ".github/workflows/refresh-readme-preview.yml"
+
+          # Snapshot all pages before deleting to avoid shifting pagination.
+          pages = json.loads(subprocess.check_output([
+              "gh", "api", "--paginate", "--slurp", endpoint + "?per_page=100"
+          ]))
+          for page in pages:
+              for run in page["workflow_runs"]:
+                  if (run["path"] == workflow and run["status"] == "completed"
+                          and run["id"] < current):
+                      print("Deleting old README preview run", run["id"], flush=True)
+                      subprocess.run([
+                          "gh", "api", "--method", "DELETE", f"{endpoint}/{run['id']}"
+                      ], check=True)
