@@ -7,7 +7,7 @@
 # name = "AnySharik"
 # description = "Anycubic Cloud printer control, printing and telemetry. Full access in plugin Permissions recommended for stable operation."
 # author = "AnySharik"
-# version = "0.3.87"
+# version = "0.3.88"
 # ///
 from __future__ import annotations
 
@@ -481,7 +481,7 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
         return "AnySharik printer agent"
 
     def get_agent_info(self):
-        return orca.printer_agent.AgentInfo(AGENT_ID, "AnySharik", "0.3.87", "Anycubic Cloud")
+        return orca.printer_agent.AgentInfo(AGENT_ID, "AnySharik", "0.3.88", "Anycubic Cloud")
 
     def _post(self, page, payload):
         if not self._closed.is_set() and page is not None:
@@ -910,8 +910,9 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
             printer = self._find_printer(pid) or {"id": pid}
             self._emit_message(pid, _build_orca_push_status(printer, payload))
             if self._page is not None:
-                self._post(self._page, {"status": self._page_status(pid, payload, fetch=False), "mqtt": True,
-                                         "device_id": pid})
+                status = self._page_status(pid, payload, fetch=False)
+                self._annotate_fan_age(status)
+                self._post(self._page, {"status": status, "mqtt": True, "device_id": pid})
 
     def _handle_failure(self, page, token, exc):
         message = {"message": str(exc), "error": True}
@@ -1000,6 +1001,7 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
                 self._poll_retry_at = 0.0
                 self._status_cache[selected_id] = (self._last_http, raw_status)
                 payload["status"] = self._page_status(selected_id, raw_status)
+                self._annotate_fan_age(payload["status"], http_snapshot=True)
                 payload.update(self._transport(raw_status))
             except AuthError as exc:
                 self._handle_failure(page, token, exc)
@@ -1464,6 +1466,24 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
                 status["thumbnail"] = cached[1]
         return status
 
+    def _annotate_fan_age(self, status, http_snapshot=False):
+        """Report age of each displayed fan value, not age of the last packet."""
+        now = time.monotonic()
+        ages = {}
+        for field, key in (("fan_speed_pct", "fan_model"),
+                           ("aux_fan_speed_pct", "fan_aux"),
+                           ("box_fan_level", "fan_exhaust")):
+            if status.get(key) is None:
+                continue
+            entry = self._mqtt_fields.get(field)
+            stamp = entry[0] if entry is not None else (
+                now if http_snapshot else self._last_http)
+            if stamp is None or now - stamp >= self.MQTT_FIELD_TTL:
+                status.pop(key, None)
+                continue
+            ages[key] = max(0, now - stamp)
+        status["fan_age_s"] = ages
+
     def _merge_http_measurements(self, raw, started):
         """Under the agent lock, reconcile an HTTP snapshot with MQTT fields."""
         if str(raw.get("device_status")) != "1":
@@ -1538,6 +1558,7 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
                 if merged is not raw_status:
                     raw_status = merged
                     status = self._page_status(pid, raw_status, fetch=False)
+                self._annotate_fan_age(status, http_snapshot=True)
                 self._status_cache[pid] = (self._last_http, raw_status)
                 self._emit_message(pid, _build_orca_push_status(self._find_printer(pid) or {"id": pid}, raw_status))
                 self._post(page, {"status": status, "device_id": pid,
@@ -2046,7 +2067,7 @@ if _ScriptBase is not None and hasattr(orca, "ExecutionResult"):
                 events = dict(agent._host_events)
                 mqtt = agent.mqtt.state if agent.mqtt else "off"
                 pid = agent.selected
-            lines = ["AnySharik 0.3.87", "Cloud session / Сессия: " + ("yes" if load_state().get("token") else "no"),
+            lines = ["AnySharik 0.3.88", "Cloud session / Сессия: " + ("yes" if load_state().get("token") else "no"),
                      "MQTT: " + str(mqtt), "Printer / Принтер: " + str(pid or "-")]
             lines.extend(key + ": " + value[0] + " (" + value[1] + ")" for key, value in sorted(events.items()))
             return orca.ExecutionResult.success("\n".join(lines))

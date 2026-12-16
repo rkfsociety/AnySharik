@@ -639,6 +639,27 @@ class PluginTests(unittest.TestCase):
             self.assertEqual(agent._poll_retry_at, 0)
             self.assertEqual(self.page.post_message.call_args.args[0]["poll_retry_after_s"], 0)
 
+    def test_fan_age_tracks_measurement_not_unrelated_mqtt_packet(self):
+        agent = self.agent
+        agent.mqtt = Mock()
+        agent._page = self.page
+        agent._last_http = 90
+        agent._status_cache[1] = (90, {"device_status": 1,
+            "parameter": {"fan_speed_pct": 20}})
+        with patch.object(p.time, "monotonic", return_value=100) as clock:
+            agent._mqtt_state(agent.mqtt, 1, {"data": {"fan_speed_pct": 0}})
+            self.assertEqual(self.page.post_message.call_args.args[0]["status"]["fan_age_s"]["fan_model"], 0)
+            clock.return_value = 160
+            agent._mqtt_state(agent.mqtt, 1, {"data": {"curr_nozzle_temp": 210}})
+            status = self.page.post_message.call_args.args[0]["status"]
+            self.assertEqual(status["fan_model"], 0)
+            self.assertEqual(status["fan_age_s"]["fan_model"], 60)
+            clock.return_value = 220
+            agent._mqtt_state(agent.mqtt, 1, {"data": {"curr_nozzle_temp": 211}})
+            status = self.page.post_message.call_args.args[0]["status"]
+            self.assertNotIn("fan_model", status)
+            self.assertEqual(status["fan_age_s"], {})
+
     def test_http_poll_retains_recent_missing_fans_but_not_expired_values(self):
         agent = self.agent
         self.api.status.return_value = {"device_status": 1, "project": {

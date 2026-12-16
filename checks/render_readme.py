@@ -198,6 +198,19 @@ def main():
             return demoMessages.length===1 &&
                 JSON.stringify(demoMessages[0].settings)==='{"fan_speed_pct":0}';
         }"""), "Only explicitly changed fields may be sent, including intentional zero"
+        page.evaluate("data => window.demoReceive(data)", DEMO)
+        assert page.evaluate("""() => {
+            window.demoReceive({device_id:1,mqtt:true,status:{...app.lastStatus,
+                fan_model:0,fan_aux:45,fan_age_s:{fan_model:70,fan_aux:0,fan_exhaust:0}}});
+            if(q("fan-model").textContent!=="0%" || q("fan-model").dataset.stale!=="true") return false;
+            app.fanAt.fan_model=Date.now()-120000;
+            updateFanDisplay();
+            if(q("fan-model").textContent!=="—" || q("fan-aux").textContent!=="45%") return false;
+            const status={...app.lastStatus};
+            delete status.fan_aux;
+            window.demoReceive({device_id:1,mqtt:false,status});
+            return q("fan-aux").textContent==="—" && app.targets.fan_aux===undefined;
+        }"""), "Expired and missing fan readings must not remain in UI or settings"
         if errors:
             raise RuntimeError("; ".join(errors))
         browser.close()

@@ -501,6 +501,7 @@ button.danger.armed:hover:not(:disabled) {
 #camera-state { color: var(--muted); font-size: 12px; }
 #connection { display: inline-flex; align-items: center; gap: 8px; }
 #connection[data-tone="warn"] { color:var(--warn); }
+#fan-model[data-stale="true"],#fan-aux[data-stale="true"],#fan-exhaust[data-stale="true"] { color:var(--warn); }
 #connection[data-tone="warn"]::before { opacity:.45; }
 #connection::before {
   content: "";
@@ -2730,7 +2731,7 @@ const app = {
   externalSpool: { type: "Empty", color: "" },
   slots: [],
   drying: { on: false, cur: null, target: 55, hours: 8, preset: "PETG" },
-  targets: {}, controlDraft: null,
+  targets: {}, fanAt: {}, controlDraft: null,
   lastStatus: null,
   historyMode: "history",
   fileDelete: {index:null, pending:false, notice:""},
@@ -3711,12 +3712,12 @@ function applyTargetValue(key, val) {
   const limits = { nozzle: [0, 320], bed: [0, 120], chamber: [0, 65], fan_model: [0, 100], fan_aux: [0, 100], fan_exhaust: [0, 100] };
   const [lo, hi] = limits[key] || [0, 100];
   const num = Math.max(lo, Math.min(hi, Math.round(Number(val) || 0)));
+  // Fan values are measurements; wait for telemetry instead of showing an
+  // unconfirmed command as a measured speed.
+  if (key.startsWith("fan_")) return num;
   app.targets[key] = num;
   if (key === "nozzle" || key === "bed") showTarget(key, num);
   else if (key === "chamber") setText("temp-chamber-target", "/" + num + "°C");
-  else if (key === "fan_model") renderFanValue("model", num);
-  else if (key === "fan_aux") renderFanValue("aux", num);
-  else if (key === "fan_exhaust") renderFanValue("exhaust", num);
   return num;
 }
 
@@ -3924,6 +3925,40 @@ function renderPrinters() {
   }
 }
 
+const FAN_KEYS = ["fan_model","fan_aux","fan_exhaust"];
+const FAN_TTL_MS = 120000;
+function receiveFanMeasurements(s) {
+  const now = Date.now();
+  for (const key of FAN_KEYS) {
+    if (typeof s[key] !== "number" || !Number.isFinite(s[key])) {
+      delete app.targets[key];
+      delete app.fanAt[key];
+      continue;
+    }
+    const age = s.fan_age_s?.[key];
+    app.fanAt[key] = now - (Number.isFinite(age) ? Math.max(0,age)*1000 : 0);
+    app.targets[key] = s[key];
+  }
+}
+function updateFanDisplay() {
+  const online = app.printers.some(p=>Number(p.id)===app.selected && p.online);
+  const now = Date.now();
+  for (const key of FAN_KEYS) {
+    const id = key.slice(4), host = q("fan-"+id);
+    const age = Math.max(0, now-(app.fanAt[key] ?? -Infinity));
+    if (!online || age >= FAN_TTL_MS) {
+      delete app.targets[key];
+      delete app.fanAt[key];
+    }
+    if (host.querySelector("input")) continue;
+    const valid = online && app.targets[key] != null;
+    renderFanValue(id, valid ? app.targets[key] : null);
+    host.dataset.stale = valid && age >= 60000 ? "true" : "false";
+    host.title = valid
+      ? (russian ? "Данные: " : "Data: ") + Math.floor(age/1000) + (russian ? " с назад" : " s ago")
+      : (russian ? "Нет актуальных данных" : "No fresh data");
+  }
+}
 function renderFanValue(id, value) {
   const valid = value != null && Number.isFinite(Number(value));
   const percent = valid ? Math.max(0,Math.min(100,Number(value))) : 0;
@@ -3942,9 +3977,6 @@ function renderStatus(s, isMqtt) {
   if (s.nozzle_target != null) app.targets.nozzle = Number(s.nozzle_target) || 0;
   if (s.bed_target != null) app.targets.bed = Number(s.bed_target) || 0;
   if (s.chamber_target != null) app.targets.chamber = Number(s.chamber_target) || 0;
-  if (s.fan_model != null) app.targets.fan_model = Number(s.fan_model) || 0;
-  if (s.fan_aux != null) app.targets.fan_aux = Number(s.fan_aux) || 0;
-  if (s.fan_exhaust != null) app.targets.fan_exhaust = Number(s.fan_exhaust) || 0;
   const chosen = app.printers.find(p => Number(p.id) === Number(app.selected));
   const isOnline = !!chosen?.online;
   const progress = Math.max(0, Math.min(100, Number(s.progress) || 0));
@@ -4020,10 +4052,8 @@ function renderStatus(s, isMqtt) {
     setText("temp-bed", isOnline && s.bed != null ? s.bed + "°C" : "--°C");
     showTarget("bed", isOnline ? s.bed_target : null);
     q("bar-bed").style.width = isOnline ? tempRatio(s.bed, s.bed_target) + "%" : "0%";
-    renderFanValue("model", isOnline ? app.targets.fan_model : null);
-    renderFanValue("aux", isOnline ? app.targets.fan_aux : null);
-    renderFanValue("exhaust", isOnline ? app.targets.fan_exhaust : null);
   }
+  updateFanDisplay();
   if (Array.isArray(s.slots) && s.slots.length) {
     app.slots = s.slots;
   }
@@ -4244,6 +4274,7 @@ function resetDevice() {
   app.lightOn=null;
   app.speedMode=null;
   app.targets={};
+  app.fanAt={};
   app.controlDraft=null;
   app.slots=[];
   app.externalSpool={type:"Empty",color:""};
@@ -4401,6 +4432,7 @@ orca.onMessage(d => {
     if (chosen?.online && (d.status.nozzle!=null || d.status.bed!=null)) {
       recordTemperature(app.lastAt,d.status.nozzle,d.status.bed);
     }
+    receiveFanMeasurements(d.status);
     renderStatus(d.status,app.live);
     scheduleTemperaturePlot();
     showTransport();
@@ -4580,7 +4612,10 @@ setInterval(() => {
     scheduleTemperaturePlot();
     updateMotion();
   }
-  if (app.auth) showTransport();
+  if (app.auth) {
+    showTransport();
+    updateFanDisplay();
+  }
   requestBackgroundStatus();
 }, 5000);
 </script>
