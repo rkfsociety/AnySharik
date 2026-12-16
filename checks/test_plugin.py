@@ -736,6 +736,54 @@ class PluginTests(unittest.TestCase):
         self.assertIn('Oldest first', html)
         self.assertIn('historySortTime', html)
 
+    def test_history_search_matches_display_names_and_keeps_repeated_jobs(self):
+        client = api.CloudApi()
+        job = {"name":"Куб-job-abcd1234.gcode","printer_id":"1","created":"1","state":"Completed"}
+        client.print_history = Mock(side_effect=[
+            {"entries":[{"name":"other.gcode"}],"has_more":True},
+            {"entries":[job,dict(job,created="2")],"has_more":False}])
+        normalize = lambda name: p._normalize_status({"project":{"name":name}})["file"]
+        result = client.search_print_history("куб",lambda:True,normalize)
+        self.assertEqual([x["created"] for x in result["entries"]],["1","2"])
+        self.assertFalse(result["search_limited"])
+        self.assertEqual(client.print_history.call_count,2)
+
+    def test_history_search_limits_and_cancellation(self):
+        client = api.CloudApi()
+        client.print_history = Mock(return_value={"entries":[],"has_more":True})
+        with patch.object(api.time,"monotonic",return_value=0):
+            self.assertTrue(client.search_print_history("cube",lambda:True,str)["search_limited"])
+        self.assertEqual(client.print_history.call_count,50)
+        client.print_history.reset_mock()
+        with self.assertRaises(p.CloudError):
+            client.search_print_history("cube",lambda:False,str)
+        client.print_history.assert_not_called()
+        with self.assertRaises(p.CloudError):
+            client.search_print_history(" ",lambda:True,str)
+
+    def test_history_search_agent_normalizes_and_rejects_stale_account(self):
+        self.agent.printers = [{"id":1,"name":"Kobra S1"}]
+        job = {"name":"cube-job-abcd1234.gcode","printer_id":"1","created":"","state":"Completed"}
+        self.api.search_print_history.return_value = {"page":1,"entries":[dict(job)],
+            "has_more":False,"search_limited":False}
+        self.agent.load_print_history(self.page,1,35,"test",query="cube")
+        args = self.api.search_print_history.call_args.args
+        self.assertEqual(args[0],"cube")
+        self.assertEqual(args[2](job["name"]),"cube")
+        message = self.page.post_message.call_args.args[0]
+        self.assertEqual(message["history"]["entries"][0]["printer"],"Kobra S1")
+        self.assertEqual(message["history"]["entries"][0]["name"],"cube")
+        self.page.post_message.reset_mock()
+        self.api.search_print_history.side_effect = lambda *args: self.state.update(token="new") or {"entries":[]}
+        self.agent.load_print_history(self.page,1,36,"test",query="cube")
+        self.page.post_message.assert_not_called()
+
+    def test_history_search_ui_exposes_both_collection_modes(self):
+        html = p.CloudPage().get_ui()
+        self.assertIn("Search all print history",html)
+        self.assertIn("function searchAllCollections()",html)
+        self.assertIn("Search results across print history pages",html)
+
     def test_cloud_search_matches_later_pages_and_keeps_source(self):
         client = api.CloudApi()
         client.cloud_files = Mock(side_effect=[

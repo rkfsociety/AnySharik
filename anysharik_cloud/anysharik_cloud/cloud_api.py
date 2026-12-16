@@ -274,6 +274,33 @@ class CloudApi:
             entries.append(entry)
         return {"page": page, "entries": entries, "has_more": len(jobs) >= 20 and page < 10000}
 
+    def search_print_history(self, query, current, display_name):
+        """Search bounded history pages by the same name shown in the UI."""
+        if not isinstance(query, str) or not 1 <= len(query.strip()) <= 512:
+            raise CloudError("Invalid history search")
+        needle = query.strip().lower()
+        entries = []
+        deadline = time.monotonic() + 30
+        for number in range(1, 51):
+            if not current():
+                raise CloudError("History search cancelled")
+            if number > 1 and time.monotonic() >= deadline:
+                break
+            result = self.print_history(number)
+            if not current():
+                raise CloudError("History search cancelled")
+            for item in result["entries"]:
+                name = item.get("name", "")
+                if not name or needle not in display_name(name).lower():
+                    continue
+                # Repeated prints are separate jobs, even when their names match.
+                entries.append(dict(item))
+                if len(entries) >= 200:
+                    return {"page": 1, "entries": entries, "has_more": False, "search_limited": True}
+            if not result["has_more"]:
+                return {"page": 1, "entries": entries, "has_more": False, "search_limited": False}
+        return {"page": 1, "entries": entries, "has_more": False, "search_limited": True}
+
     def cloud_storage(self):
         data = self.request("POST", "/work/index/getUserStore", {}).get("data")
         if not isinstance(data, dict):

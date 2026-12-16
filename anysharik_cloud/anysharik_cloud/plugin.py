@@ -7,7 +7,7 @@
 # name = "AnySharik"
 # description = "Anycubic Cloud printer control, printing and telemetry. Full access in plugin Permissions recommended for stable operation."
 # author = "AnySharik"
-# version = "0.3.73"
+# version = "0.3.74"
 # ///
 from __future__ import annotations
 
@@ -1005,6 +1005,9 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
             api = CloudApi(token)
             if collection == "files" and query:
                 history = api.search_cloud_files(query, current)
+            elif collection == "history" and query:
+                history = api.search_print_history(query, current,
+                    lambda name: _normalize_status({"project": {"name": name}})["file"])
             else:
                 history = api.cloud_files(number) if collection == "files" else api.print_history(number)
             if not current():

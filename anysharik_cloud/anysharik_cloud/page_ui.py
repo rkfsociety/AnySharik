@@ -2330,8 +2330,8 @@ body .history-filters input:focus,body .history-filters select:focus { outline:2
       <div id="history-storage-track" class="history-storage-track" role="progressbar" aria-label="Cloud storage" aria-valuemin="0" aria-valuemax="100"><div id="history-storage-fill" class="history-storage-fill"></div></div>
     </div>
     <div class="history-filters">
-      <label><span>Search by name</span><input id="history-search" type="search" maxlength="512" oninput="renderHistory()" onkeydown="if(event.key==='Enter' && app.historyMode==='files'){event.preventDefault();searchAllCloudFiles();}"></label>
-      <button id="history-search-all" type="button" onclick="searchAllCloudFiles()">Search all cloud files</button>
+      <label><span>Search by name</span><input id="history-search" type="search" maxlength="512" oninput="renderHistory()" onkeydown="if(event.key==='Enter'){event.preventDefault();searchAllCollections();}"></label>
+      <button id="history-search-all" type="button" onclick="searchAllCollections()">Search all cloud files</button>
       <label id="history-printer-filter"><span>Printer</span><select id="history-printer" onchange="renderHistory()"></select></label>
       <label id="history-status-filter"><span>Status</span><select id="history-state-filter" onchange="renderHistory()"></select></label>
       <label id="history-format-filter"><span>Format</span><select id="history-format" onchange="renderHistory()"></select></label>
@@ -2563,6 +2563,9 @@ const ru = {
   "Material unknown":"Материал неизвестен",
   "External spool material does not match the cloud file.":"Материал внешней катушки не соответствует файлу.",
   "Search all cloud files":"Поиск по всему облаку",
+  "Search all print history":"Поиск по всей истории",
+  "Search results across print history pages. Filters apply to the results.":"Результаты поиска по всей истории. Фильтры действуют на найденные задания.",
+  "No matching jobs in history search":"В истории не найдено подходящих заданий",
   "Search results across cloud pages. Check the file before printing.":"Результаты поиска по страницам облака. Проверьте файл перед печатью.",
   "Search limit reached. Results may be incomplete. Use a more specific name or browse cloud pages.":"Достигнут лимит поиска. Результаты могут быть неполными. Уточните имя или просмотрите страницы облака.",
   "No matching files in cloud search":"В результатах поиска нет подходящих файлов",
@@ -2758,8 +2761,8 @@ function closeHistoryModal() {
 function collectionBusy() {
   return app.fileDelete.pending || app.filePrint.pending || app.fileUpload.pending;
 }
-function searchAllCloudFiles() {
-  if (app.historyMode !== "files" || collectionBusy() || app.history.loading) return;
+function searchAllCollections() {
+  if (collectionBusy() || app.history.loading) return;
   const query = q("history-search").value.trim();
   if (query) requestHistory(1,query);
 }
@@ -2769,7 +2772,7 @@ function requestHistory(page, query=app.history.query || "") {
   app.filePrint.index = null;
   app.fileDelete.notice = "";
   orca.postMessage({action:"collection_close",request_id:app.history.request});
-  query = app.historyMode === "files" ? String(query).trim().slice(0,512) : "";
+  query = String(query).trim().slice(0,512);
   if (query) page = 1;
   app.history = {request:app.history.request+1, page, query, entries:[], loading:true, error:false, hasMore:false, limited:false};
   q("history-scroll").scrollTop = 0;
@@ -3070,8 +3073,9 @@ function renderHistory() {
   q("history-modal").dataset.mode = files ? "files" : "history";
   renderCloudStorage(files);
   q("history-title").textContent = t(files ? "Cloud files" : "Print history");
-  q("history-description").textContent = t(files ? (h.query ? "Search results across cloud pages. Check the file before printing." : "Cloud files in your Anycubic account. Use Search all cloud files to search beyond the current page.") : "Print jobs in your Anycubic Cloud account. Filters apply to the current page.");
-  q("history-search-all").hidden = !files;
+  q("history-description").textContent = t(files ? (h.query ? "Search results across cloud pages. Check the file before printing." : "Cloud files in your Anycubic account. Use Search all cloud files to search beyond the current page.") : (h.query ? "Search results across print history pages. Filters apply to the results." : "Print jobs in your Anycubic Cloud account. Filters apply to the current page."));
+  q("history-search-all").hidden = false;
+  q("history-search-all").textContent = t(files ? "Search all cloud files" : "Search all print history");
   q("history-search-all").disabled = h.loading || collectionBusy() || !q("history-search").value.trim();
   q("history-page-label").hidden = !!h.query;
   q("history-column-2").textContent = t(files ? "Size" : "Printer");
@@ -3120,7 +3124,7 @@ function renderHistory() {
     const row = document.createElement("tr"), empty = document.createElement("td");
     empty.colSpan = 4;
     empty.className = "empty-box";
-    empty.textContent = t(files ? (h.loading ? "Loading cloud files…" : h.error ? "Unable to load cloud files" : h.query ? "No matching files in cloud search" : h.entries.length ? "No matching files" : "No files on this page.") : (h.loading ? "Loading print history…" : h.error ? "Unable to load print history" : h.entries.length ? "No matching jobs" : "No print jobs on this page."));
+    empty.textContent = t(files ? (h.loading ? "Loading cloud files…" : h.error ? "Unable to load cloud files" : h.query ? "No matching files in cloud search" : h.entries.length ? "No matching files" : "No files on this page.") : (h.loading ? "Loading print history…" : h.error ? "Unable to load print history" : h.query ? "No matching jobs in history search" : h.entries.length ? "No matching jobs" : "No print jobs on this page."));
     row.append(empty);
     list.append(row);
     return;
