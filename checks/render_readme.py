@@ -72,6 +72,29 @@ def main():
             plotTemperatures();
         }""")
         page.locator("#auth-gate").wait_for(state="hidden")
+        # Host theme changes must not affect the plugin's own palette.
+        theme_values = """() => {
+            const style=getComputedStyle(document.documentElement);
+            return ['--bg','--fg','--accent','--surface','--font'].map(k=>style.getPropertyValue(k).trim());
+        }"""
+        initial_theme = page.evaluate(theme_values)
+        page.evaluate("""() => {
+            const root=document.documentElement;
+            root.dataset.orcaTheme='light';
+            root.style.setProperty('--orca-bg','#ffffff');
+            root.style.setProperty('--orca-fg','#111111');
+            root.style.setProperty('--orca-accent','#ff00ff');
+            root.style.setProperty('--orca-font','monospace');
+        }""")
+        assert page.evaluate(theme_values) == initial_theme
+        page.evaluate("() => openAccountModal()")
+        page.locator("#appearance-theme").select_option("light")
+        assert page.evaluate("() => document.documentElement.dataset.anysharikTheme") == "light"
+        assert page.evaluate(theme_values) != initial_theme
+        assert page.evaluate("() => localStorage.getItem('anysharik.theme')") == "light"
+        page.locator("#appearance-theme").select_option("dark")
+        assert page.evaluate(theme_values) == initial_theme
+        page.evaluate("() => closeAccountModal()")
         assert page.locator("#progress-text").inner_text() == "64%"
         assert page.locator("#job-file").inner_text() == "Phone holder"
         page.evaluate("document.fonts.ready")

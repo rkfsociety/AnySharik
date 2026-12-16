@@ -1,73 +1,76 @@
 PAGE = r"""<!doctype html>
-<html lang="en">
+<html lang="en" data-anysharik-theme="dark">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<script>
+try { if (localStorage.getItem("anysharik.theme") === "light") document.documentElement.dataset.anysharikTheme = "light"; } catch (_) {}
+</script>
 <style>
 :root {
-  color-scheme: light dark;
-  --bg: var(--orca-bg, #111719);
-  --fg: var(--orca-fg, #edf4f3);
-  --muted: var(--orca-muted, #a4b4b8);
-  --accent: var(--orca-accent, #168e79);
-  --accent-fg: var(--orca-accent-fg, #ffffff);
-  --border: var(--orca-border, rgba(255, 255, 255, 0.08));
-  --font: var(--orca-font, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif);
-  --surface: color-mix(in srgb,var(--bg) 95%,var(--fg));
-  --surface-2: color-mix(in srgb,var(--bg) 90%,var(--fg));
-  --accent-soft: color-mix(in srgb,var(--accent) 13%,transparent);
-  --nozzle: #ffab69;
-  --bed: #52c7e0;
-  --ok: color-mix(in srgb,#199c70 65%,var(--fg));
-  --warn: color-mix(in srgb,#c17b20 65%,var(--fg));
-  --danger: color-mix(in srgb,#d84c56 70%,var(--fg));
-  --danger-soft: color-mix(in srgb,var(--danger) 11%,transparent);
-  --surface-elevated: color-mix(in srgb,var(--bg) 87%,var(--fg));
-  --surface-hover: color-mix(in srgb,var(--surface-2) 94%,var(--accent));
-  --border-strong: color-mix(in srgb,var(--fg) 19%,transparent);
-  --accent-text: color-mix(in srgb,var(--accent) 62%,var(--fg));
-  --radius-sm: 8px;
-  --radius-md: 12px;
-  --radius-lg: 16px;
-  --radius-xl: 20px;
-  --space-1: 4px;
-  --space-2: 8px;
-  --space-3: 12px;
-  --space-4: 16px;
-  --space-5: 20px;
-  --shadow-card: 0 3px 12px #0000000c, inset 0 1px color-mix(in srgb,var(--fg) 5%,transparent);
-  --shadow-popover: 0 12px 32px #00000030;
-  --shadow-modal: 0 24px 80px #00000055;
-  --motion-fast: 160ms ease;
-  --canvas: var(--bg);
-  --panel-edge: var(--border-strong);
+  color-scheme: dark;
+  --bg:#0b141e;
+  --canvas:#0b141e;
+  --fg:#e8f1fa;
+  --muted:#a3b6c8;
+  --accent:#27c9c4;
+  --accent-fg:#062526;
+  --accent-text:#7ce6df;
+  --accent-soft:#27c9c41a;
+  --border:#8caac31c;
+  --border-strong:#8caac332;
+  --panel-edge:#739cb333;
+  --font:"Segoe UI Variable","Segoe UI",Roboto,Arial,sans-serif;
+  --surface:#12212e;
+  --surface-2:#1a2b3a;
+  --surface-elevated:#23374a;
+  --surface-hover:#233c4b;
+  --nozzle:#ffae73;
+  --bed:#58cee7;
+  --ok:#69e0ab;
+  --warn:#f0bb70;
+  --danger:#ff8793;
+  --danger-soft:#ef65751a;
+  --radius-sm:8px;
+  --radius-md:12px;
+  --radius-lg:16px;
+  --radius-xl:20px;
+  --space-1:4px;
+  --space-2:8px;
+  --space-3:12px;
+  --space-4:16px;
+  --space-5:20px;
+  --shadow-card:0 6px 20px #00000024,inset 0 1px #ffffff08;
+  --shadow-popover:0 12px 32px #00000050;
+  --shadow-modal:0 24px 80px #00000080;
+  --motion-fast:160ms ease;
 }
-:root[data-orca-theme="dark"] {
-  --canvas: color-mix(in srgb,var(--bg) 42%,#0d151a);
-  --surface: color-mix(in srgb,var(--bg) 67%,#152128);
-  --surface-2: color-mix(in srgb,var(--surface) 91%,var(--fg));
-  --surface-elevated: color-mix(in srgb,var(--surface) 85%,var(--fg));
-  --panel-edge: color-mix(in srgb,var(--fg) 12%,transparent);
-  --muted: color-mix(in srgb,var(--orca-muted,#a4b4b8) 78%,var(--fg));
-}
-:root[data-orca-theme="light"] {
-  --canvas: color-mix(in srgb,var(--bg) 92%,#dce7e9);
-  --surface: color-mix(in srgb,var(--bg) 74%,white);
-  --surface-2: color-mix(in srgb,var(--surface) 95%,var(--fg));
-  --surface-elevated: color-mix(in srgb,var(--surface) 91%,var(--fg));
+:root[data-anysharik-theme="light"] {
+  color-scheme:light;
+  --bg:#e7edf3;
+  --canvas:#e7edf3;
+  --fg:#192b3b;
+  --muted:#526a7c;
+  --accent:#087f81;
+  --accent-fg:#ffffff;
+  --accent-text:#087576;
+  --accent-soft:#087f8117;
+  --border:#395d781b;
+  --border-strong:#395d783b;
+  --panel-edge:#395d7830;
+  --surface:#f9fbfd;
+  --surface-2:#edf3f7;
+  --surface-elevated:#e1eaf1;
+  --surface-hover:#e1f1f3;
+  --nozzle:#a9500e;
+  --bed:#087d9a;
   --ok:#18754f;
   --warn:#85530e;
   --danger:#ac3241;
-}
-/* Native theme variables take precedence over fallback colors. */
-@media (prefers-color-scheme: light) {
-  :root {
-    --bg: var(--orca-bg, #edf1f2);
-    --fg: var(--orca-fg, #152329);
-    --muted: var(--orca-muted, #55666c);
-    --accent: var(--orca-accent, #087b68);
-    --border: var(--orca-border, #00000019);
-  }
+  --danger-soft:#ac324110;
+  --shadow-card:0 4px 16px #2c496510,inset 0 1px #ffffffb0;
+  --shadow-popover:0 12px 32px #263e5929;
+  --shadow-modal:0 24px 80px #263e5944;
 }
 * {
   box-sizing: border-box;
@@ -2212,15 +2215,7 @@ body .camera-start-button { display:inline-flex; align-items:center; gap:6px; ba
   .analytics-row #plot { height:60px; }
 }
 /* Mission Control polish: a calmer instrument palette and useful idle state. */
-:root[data-orca-theme="dark"] {
-  --canvas:#0d171e;
-  --surface:color-mix(in srgb,#14232d 84%,var(--bg));
-  --surface-2:color-mix(in srgb,var(--surface) 92%,var(--fg));
-  --surface-elevated:color-mix(in srgb,var(--surface) 86%,var(--fg));
-  --panel-edge:color-mix(in srgb,#8aaebd 24%,transparent);
-  --accent:#17a99f;
-  --accent-text:#7ce6df;
-}
+
 .ready-actions { display:grid; grid-template-columns:1fr; gap:5px; flex:none; }
 .ready-actions[hidden] { display:none; }
 .ready-actions button { min-height:32px; display:flex; align-items:center; justify-content:center; gap:7px; padding:5px 8px; font-size:12px; }
@@ -2248,6 +2243,43 @@ body .camera-start-button { padding:9px 15px; }
     #card-axis .axis-group { min-height:110px; }
   }
 }
+/* Independent AnySharik visual language. These styles use only our own tokens;
+   no remote fonts, images, or native theme colors are required. */
+html body { background:radial-gradient(ellipse at 42% -20%,var(--accent-soft),transparent 58%),var(--canvas); }
+.sidebar { background:linear-gradient(180deg,var(--surface),var(--canvas)); }
+.brand-wordmark { display:grid; gap:0; min-width:0; }
+.brand-wordmark .brand-name { font-size:19px; line-height:1.15; letter-spacing:-.04em; }
+.brand-wordmark .brand-sub { font-size:9px; font-weight:650; letter-spacing:.13em; color:var(--muted); line-height:1.5; }
+.sidebar .brand-mark { background:linear-gradient(145deg,#2cddd4,#168a9d); color:#062526; border:1px solid #65eee688; box-shadow:0 0 16px #27c9c42b; }
+.printer-item { background:color-mix(in srgb,var(--surface) 75%,var(--canvas)); border-radius:var(--radius-md); }
+.printer-item.selected:not(.is-offline) { border-color:var(--accent); background:linear-gradient(110deg,var(--accent-soft),transparent),var(--surface); box-shadow:inset 3px 0 var(--accent),0 0 16px var(--accent-soft); }
+.printer-item.selected:not(.is-offline) .printer-icon { color:var(--accent-text); background:var(--accent-soft); }
+.dashboard-tools { border-color:var(--panel-edge); }
+.dashboard-tools > button { background:var(--surface); border-color:var(--panel-edge); }
+.dashboard-tools > button:hover:not(:disabled) { background:var(--surface-hover); border-color:var(--accent); }
+.card { background:linear-gradient(145deg,color-mix(in srgb,var(--surface) 85%,var(--surface-elevated)),var(--surface) 55%); border-color:var(--panel-edge); }
+.monitor-group { background:radial-gradient(ellipse at 0% 0%,var(--accent-soft),transparent 68%),var(--surface); }
+.monitor-group > .card { background:transparent; }
+.card-title { font-weight:700; letter-spacing:-.018em; }
+.card-title::before { content:""; display:inline-block; width:3px; height:.85em; margin-right:8px; border-radius:3px; vertical-align:-.02em; background:var(--accent); opacity:.85; }
+#printer-title::before { display:none; }
+.card-temps .control-tile,.job-stat,#card-materials:not(.external) .spool-slot { border-color:var(--panel-edge); box-shadow:inset 0 1px #ffffff08; }
+.card-temps .control-tile:has(#temp-nozzle),.card-temps .control-tile:has(#temp-bed) { background:linear-gradient(130deg,color-mix(in srgb,var(--instrument) 13%,var(--surface-2)),var(--surface-2) 85%); }
+.card-temps .control-tile:has(#light-switch.on) { border-color:color-mix(in srgb,var(--accent) 45%,var(--panel-edge)); background:linear-gradient(130deg,var(--accent-soft),transparent),var(--surface-2); }
+.temp-bar,.fan-meter { background:color-mix(in srgb,var(--fg) 10%,var(--surface)); }
+.fan-meter span { background:var(--accent); }
+#card-axis .axis-group { background:color-mix(in srgb,var(--surface) 72%,var(--surface-2)); }
+#card-axis .dpad-btn,#card-axis .z-rail button { background:var(--surface-elevated); border:1px solid var(--panel-edge); }
+#card-axis .dpad-btn:hover:not(:disabled),#card-axis .z-rail button:hover:not(:disabled) { border-color:var(--accent); background:var(--surface-hover); }
+.quick-grid button { background:linear-gradient(150deg,var(--surface-2),var(--surface)); border-color:var(--panel-edge); }
+.quick-grid button:hover:not(:disabled) { border-color:var(--accent); background:var(--surface-hover); }
+.ready-actions .ready-primary { box-shadow:0 0 14px var(--accent-soft); }
+.appearance-settings { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; }
+.appearance-settings select { max-width:100%; min-width:0; border:1px solid var(--panel-edge); border-radius:var(--radius-sm); background:var(--surface-2); color:var(--fg); padding:6px 8px; }
+:root[data-anysharik-theme="light"] .camera-start-panel { color:#b9c9d7; }
+:root[data-anysharik-theme="light"] #card-camera .camera-stage { background:#15232f; }
+:root[data-anysharik-theme="dark"] .card-temps .control-tile .metric-val { text-shadow:0 1px 5px #00000030; }
+@media(prefers-reduced-motion:reduce) { .printer-item,.card,.brand-mark { transition:none; } }
 </style>
 </head>
 <body>
@@ -2321,7 +2353,7 @@ body .camera-start-button { padding:9px 15px; }
     <div class="brand">
       <div class="brand-left">
         <span class="brand-mark" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="m12 2 9 5v10l-9 5-9-5V7zM3 7l9 5 9-5M12 12v10"/></svg></span>
-        <span class="brand-name">AnySharik</span>
+        <div class="brand-wordmark"><span class="brand-name">AnySharik</span><span class="brand-sub">MISSION CONTROL</span></div>
       </div>
     </div>
     <div class="wb-tabs">
@@ -2821,6 +2853,13 @@ body .camera-start-button { padding:9px 15px; }
       <strong>Permissions</strong>
       <p>For stable operation, enable Full access in Plugins → AnySharik → Permissions if you trust this plugin. This bypasses some OrcaSlicer permission checks.</p>
     </div>
+    <div class="permission-note appearance-settings">
+      <label for="appearance-theme"><strong>Panel appearance</strong></label>
+      <select id="appearance-theme" onchange="setPanelTheme(this.value)">
+        <option value="dark">Mission Control dark</option>
+        <option value="light">Mission Control light</option>
+      </select>
+    </div>
     <details class="permission-note" id="support-diagnostics">
       <summary>Connection diagnostics</summary>
       <p>Local report without account or printer identifiers.</p>
@@ -2844,6 +2883,7 @@ body .camera-start-button { padding:9px 15px; }
 const q = id => document.getElementById(id);
 const ru = {
   "Quick actions":"Быстрые действия","Diagnostics":"Диагностика",
+  "Panel appearance":"Оформление панели","Mission Control dark":"Mission Control · тёмная","Mission Control light":"Mission Control · светлая",
   "Control settings":"Настройки управления","Choose a cloud file":"Выбрать файл для печати",
   "Open print history":"Открыть историю печати",
   "Live view from the printer":"Прямой эфир с принтера",
@@ -3597,8 +3637,16 @@ function openDeviceDiagnostics() {
   q("support-diagnostics").open=true;
   requestDiagnostics();
 }
+function setPanelTheme(value) {
+  const theme=value==="light"?"light":"dark";
+  document.documentElement.dataset.anysharikTheme=theme;
+  q("appearance-theme").value=theme;
+  try { localStorage.setItem("anysharik.theme",theme); } catch (_) {}
+  scheduleTemperaturePlot();
+}
 function openAccountModal() {
   clearDiagnostics();
+  q("appearance-theme").value=document.documentElement.dataset.anysharikTheme==="light"?"light":"dark";
   q("account-profile-status").textContent = t(app.auth ? "Connected" : "Not connected");
   q("account-profile-email").textContent = app.auth ? app.email || "Anycubic Cloud" : "Anycubic Cloud";
   q("account-modal").classList.add("open");
