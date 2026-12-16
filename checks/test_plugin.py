@@ -3,6 +3,7 @@ import io
 import os
 import json
 import ssl
+import struct
 import sys
 import time
 import tempfile
@@ -1350,6 +1351,27 @@ class PluginTests(unittest.TestCase):
         sock.recv = io.BytesIO(b"0" + b"\xff" * 4).read
         with self.assertRaises(ConnectionError):
             mqtt._packet(sock)
+
+    def test_mqtt_publish_payload_validates_topic_and_json(self):
+        topic = b"anycubic/test"
+        body = struct.pack("!H", len(topic)) + topic
+        self.assertEqual(mqtt._publish_payload(0x30, body + b'{"progress":25}'), {"progress":25})
+        self.assertEqual(mqtt._publish_payload(0x31, body + b'{}'), {})
+        for invalid in (b"[]", b"null", b"42", b"not-json", b"\xff"):
+            self.assertIsNone(mqtt._publish_payload(0x30, body + invalid))
+        for malformed in (b"", b"\x00\x00{}", b"\x00\x10short", b"\x00\x01\xff{}", b"\x00\x01#{}"):
+            with self.assertRaises(ConnectionError):
+                mqtt._publish_payload(0x30, malformed)
+        with self.assertRaises(ConnectionError):
+            mqtt._publish_payload(0x32, body + b"{}")
+
+    def test_mqtt_invalid_credentials_report_auth_without_connection(self):
+        client = mqtt.MqttTelemetry("x" * 246, "fake", "model", "key", Mock())
+        with patch.object(mqtt.socket, "create_connection") as connect:
+            client._run()
+            connect.assert_not_called()
+        self.assertEqual(client.state, "auth")
+        client.on_state.assert_not_called()
 
     def test_queued_command_is_bound_to_displayed_device(self):
         page = p.CloudPage()

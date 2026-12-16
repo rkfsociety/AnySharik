@@ -108,6 +108,28 @@ def _packet(sock, head=None):
         data += chunk
     return head[0] >> 4, bytes(data)
 
+def _publish_payload(head, data):
+    """Decode a QoS 0 PUBLISH from our QoS 0 subscription."""
+    if head >> 4 != 3 or head & 0x06:
+        raise ConnectionError("Unexpected MQTT publish QoS")
+    if len(data) < 2:
+        raise ConnectionError("Truncated MQTT message")
+    length = struct.unpack("!H", data[:2])[0]
+    if not length or length > len(data) - 2:
+        raise ConnectionError("Invalid MQTT topic length")
+    try:
+        topic = data[2:2 + length].decode("utf-8")
+    except UnicodeError as exc:
+        raise ConnectionError("Invalid MQTT topic encoding") from exc
+    if any(char in topic for char in ("\x00", "+", "#")):
+        raise ConnectionError("Invalid MQTT topic")
+    try:
+        payload = json.loads(data[2 + length:].decode("utf-8"))
+    except (ValueError, RecursionError):
+        return None
+    return payload if isinstance(payload, dict) else None
+
+
 def _connect(client_id, user, password):
     body = _s("MQTT") + bytes([4, 0xC2]) + struct.pack("!H", 45) + _s(client_id) + _s(user) + _s(password)
     return b"\x10" + _remaining(len(body)) + body
@@ -144,7 +166,12 @@ class MqttTelemetry:
             has_cert = False
             try:
                 raw = self.token.encode()
-                encrypted = base64.b64encode(_rsa_encrypt(raw)).decode()
+                try:
+                    encrypted = base64.b64encode(_rsa_encrypt(raw)).decode()
+                except ValueError:
+                    self.state = "auth"
+                    logging.warning("Invalid MQTT credential payload")
+                    return
                 client = "web_" + hashlib.md5(raw).hexdigest()
                 user = "user|web|" + self.email + "|" + hashlib.md5((client + encrypted + client).encode()).hexdigest()
                 ctx = _broker_context()
@@ -197,12 +224,11 @@ class MqttTelemetry:
                     delay = 5
                     if kind != 3:
                         continue
-                    if len(data) < 2:
-                        raise ConnectionError("Truncated MQTT message")
-                    length = struct.unpack("!H", data[:2])[0]
-                    payload = data[2 + length:]
+                    payload = _publish_payload(head[0], data)
+                    if payload is None or self.stop_event.is_set():
+                        continue
                     try:
-                        self.on_state(json.loads(payload.decode()))
+                        self.on_state(payload)
                     except Exception as exc:
                         logging.warning("Invalid MQTT update (%s)", type(exc).__name__)
             except OSError as exc:
