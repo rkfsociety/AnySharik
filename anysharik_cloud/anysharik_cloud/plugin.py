@@ -7,7 +7,7 @@
 # name = "AnySharik"
 # description = "Anycubic Cloud printer control, printing and telemetry. Full access in plugin Permissions recommended for stable operation."
 # author = "AnySharik"
-# version = "0.4.0"
+# version = "0.4.1"
 # ///
 from __future__ import annotations
 
@@ -17,6 +17,7 @@ import http.client
 import json
 import math
 import os
+import re
 import shlex
 import shutil
 import socket
@@ -40,7 +41,7 @@ from . import _remove_tree
 from .cloud_api import AuthError, CloudApi, CloudError, can_move, check_cancel, project_thumbnail
 from .cloud_mqtt import MqttTelemetry
 from .storage import DATA_DIR, LOGIN_PROFILE_DIR, ROOT, load_state, save_state, save_export_passport
-from .page_ui import PAGE
+from .page_ui import PAGE, PLUGIN_VERSION
 from .telemetry import (
     _build_anycubic_print_options, _build_orca_push_status, _build_orca_version_msg,
     _extract_device_info, _hex_to_rgb, _normalize_status, _parse_ams_mapping, _to_number, _light_report,
@@ -52,6 +53,60 @@ AGENT_ID = "anysharik_cloud"
 CLOUD_UPLOAD_LIMIT = 128 * 1024 * 1024
 CLOUD_UPLOAD_CHUNK = 192 * 1024
 _agent = None
+
+# A wheel is attached to a release by publish-orcacloud.yml only after the
+# marketplace accepts the upload. Do not advertise a merely created tag.
+_UPDATE_HOST = "api.github.com"
+_UPDATE_PATH = "/repos/rkfsociety/AnySharik/releases/latest"
+_UPDATE_INTERVAL = 30 * 60
+_UPDATE_RETRY = 15 * 60
+
+
+def _version_tuple(value):
+    if not isinstance(value, str) or not re.fullmatch(r"[0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}", value):
+        return None
+    return tuple(int(part) for part in value.split("."))
+
+
+def _available_plugin_version(release, installed=PLUGIN_VERSION):
+    if not isinstance(release, dict) or release.get("draft") is not False or release.get("prerelease") is not False:
+        return None
+    tag = release.get("tag_name")
+    if not isinstance(tag, str) or not tag.startswith("v"):
+        return None
+    version = tag[1:]
+    current, latest = _version_tuple(installed), _version_tuple(version)
+    if current is None or latest is None or latest <= current:
+        return None
+    assets = release.get("assets")
+    if not isinstance(assets, list):
+        return None
+    expected = f"anysharik-{version}-py3-none-any.whl"
+    if any(isinstance(asset, dict) and asset.get("name") == expected
+           and asset.get("state") == "uploaded" for asset in assets):
+        return version
+    return None
+
+
+def _fetch_plugin_update():
+    """Unauthenticated, bounded HTTPS request; never include printer or account data."""
+    conn = http.client.HTTPSConnection(_UPDATE_HOST, timeout=5)
+    try:
+        conn.request("GET", _UPDATE_PATH, headers={
+            "User-Agent": "AnySharik-update-check", "Accept": "application/vnd.github+json",
+        })
+        response = conn.getresponse()
+        if response.status != 200:
+            raise OSError("Release check unavailable")
+        raw = response.read(256 * 1024 + 1)
+        if len(raw) > 256 * 1024:
+            raise ValueError("Release response too large")
+        release = json.loads(raw)
+        if not isinstance(release, dict):
+            raise ValueError("Invalid release response")
+        return _available_plugin_version(release)
+    finally:
+        conn.close()
 
 
 def _login_browser_command(browser: str, profile: Path, port: int = 19223) -> list[str]:
@@ -245,6 +300,9 @@ class CloudPage(orca.pages.PagesPluginCapabilityBase):
             return
         agent = _agent
         if agent is None:
+            return
+        if action == "check_plugin_update":
+            agent.check_plugin_update(self)
             return
         if action == "diagnostics":
             request_id = data.get("request_id")
@@ -468,6 +526,11 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
         self._poll_worker = ThreadPoolExecutor(max_workers=1)
         self._collection_worker = ThreadPoolExecutor(max_workers=1)
         self._file_preview_worker = ThreadPoolExecutor(max_workers=1)
+        self._update_worker = ThreadPoolExecutor(max_workers=1)
+        self._update_next = 0.0
+        self._update_latest = None
+        self._update_known = False
+        self._update_pages = []
         self._file_preview_marker = None
         self._collection_requested = None
         self._file_snapshot = None
@@ -487,7 +550,7 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
         return "AnySharik printer agent"
 
     def get_agent_info(self):
-        return orca.printer_agent.AgentInfo(AGENT_ID, "AnySharik", "0.4.0", "Anycubic Cloud")
+        return orca.printer_agent.AgentInfo(AGENT_ID, "AnySharik", PLUGIN_VERSION, "Anycubic Cloud")
 
     def diagnostics_report(self):
         """Local, allowlisted support snapshot. No network calls or identifiers."""
@@ -505,7 +568,7 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
             status = _normalize_status(cached[1]) if cached else {}
             self._annotate_fan_age(status)
             lines = [
-                "AnySharik 0.4.0",
+                "AnySharik " + PLUGIN_VERSION,
                 "Cloud session: " + ("yes" if load_state().get("token") else "no"),
                 "Printer selected: " + ("yes" if self.selected else "no"),
                 "Printer count: " + str(len(self.printers)),
@@ -535,6 +598,41 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
     def _post(self, page, payload):
         if not self._closed.is_set() and page is not None:
             page.post_message(payload)
+
+    def check_plugin_update(self, page):
+        with self._lock:
+            if self._closed.is_set():
+                return
+            if self._update_pages:
+                if page not in self._update_pages:
+                    self._update_pages.append(page)
+                return
+            if time.monotonic() < self._update_next:
+                if self._update_known:
+                    self._post(page, {"plugin_latest_version": self._update_latest})
+                return
+            self._update_pages = [page]
+            self._update_worker.submit(self._check_plugin_update)
+
+    def _check_plugin_update(self):
+        try:
+            latest = _fetch_plugin_update()
+        except Exception:
+            # Offline, denied permission and rate limits must not affect printing.
+            with self._lock:
+                self._update_next = time.monotonic() + _UPDATE_RETRY
+                pages, self._update_pages = self._update_pages, []
+                if self._update_known:
+                    for page in pages:
+                        self._post(page, {"plugin_latest_version": self._update_latest})
+            return
+        with self._lock:
+            self._update_latest = latest
+            self._update_known = True
+            self._update_next = time.monotonic() + _UPDATE_INTERVAL
+            pages, self._update_pages = self._update_pages, []
+            for page in pages:
+                self._post(page, {"plugin_latest_version": latest})
 
     def _stop_camera_sessions(self):
         self._stop_native_camera()
@@ -571,6 +669,8 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
             self._file_snapshot = None
             self._discard_cloud_upload()
             self._file_preview_worker.shutdown(wait=False, cancel_futures=True)
+            self._update_pages.clear()
+            self._update_worker.shutdown(wait=False, cancel_futures=True)
 
     def _cb(self, name, fn):
         with self._lock:
@@ -2168,10 +2268,10 @@ class AnySharikPlugin(orca.base):
         process_commands = [format_cmd(_login_browser_command(path, profile)) for path in paths]
         process_commands.extend(format_cmd([path, "https://cloud-universe.anycubic.com/"]) for path in paths)
         orca.request_permissions(
-            network_http=["https://cloud-universe.anycubic.com", "https://*.amazonaws.com",
+            network_http=["https://cloud-universe.anycubic.com", "https://*.amazonaws.com", "https://api.github.com",
                           "https://webrtc2-ap-web-1.agora.io", "https://webrtc2-ap-web-3.agora.io",
                           "https://webrtc2-2.ap.sd-rtn.com", "https://webrtc2-4.ap.sd-rtn.com"],
-            network_socket=["mqtt-universe.anycubic.com", "('127.0.0.1', 19223)", "*.edge.agora.io", "('127.0.0.1', 0)"],
+            network_socket=["mqtt-universe.anycubic.com", "api.github.com", "('127.0.0.1', 19223)", "*.edge.agora.io", "('127.0.0.1', 0)"],
             process=process_commands,
             fs_readwrite=list(dict.fromkeys([str(ROOT / "*"), str(DATA_DIR / "*")])),
             threading=True,

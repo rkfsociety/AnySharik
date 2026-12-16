@@ -21,6 +21,50 @@ sys.modules["orca"] = Params(base=object, plugin=lambda cls: cls,
 from anysharik_cloud import cloud_api as api, cloud_mqtt as mqtt, storage, plugin as p
 
 
+class PluginUpdateTests(unittest.TestCase):
+    @staticmethod
+    def release(tag="v0.10.0", **changes):
+        return dict({"tag_name": tag, "draft": False, "prerelease": False,
+                     "assets": [{"name": f"anysharik-{tag[1:]}-py3-none-any.whl",
+                                 "state": "uploaded"}]}, **changes)
+
+    def test_only_newer_published_stable_wheels_are_advertised(self):
+        for tag, expected in (("v0.10.0", "0.10.0"), ("v0.4.1", None),
+                              ("v0.4.0", None), ("v1.0.0-rc.1", None),
+                              ("invalid", None)):
+            self.assertEqual(p._available_plugin_version(self.release(tag), "0.4.1"), expected)
+        for changes in ({"draft": True}, {"prerelease": True}, {"assets": []},
+                        {"assets": [{"name": "anysharik-0.10.0-py3-none-any.whl", "state": "new"}]}):
+            self.assertIsNone(p._available_plugin_version(self.release(**changes), "0.4.1"))
+
+    def test_version_matches_loaded_plugin_header_and_ui(self):
+        source = Path(p.__file__).read_text(encoding="utf-8")
+        self.assertIn(f'# version = "{p.PLUGIN_VERSION}"', source)
+        self.assertIn(f'class="plugin-version">v{p.PLUGIN_VERSION}</span>', p.CloudPage().get_ui())
+        self.assertNotIn("__ANYSHARIK_VERSION__", p.CloudPage().get_ui())
+
+    def test_update_request_is_public_bounded_and_closed(self):
+        conn = Mock()
+        conn.getresponse.return_value.status = 200
+        conn.getresponse.return_value.read.return_value = json.dumps(self.release("v99.0.0")).encode()
+        with patch.object(p.http.client, "HTTPSConnection", return_value=conn) as factory:
+            self.assertEqual(p._fetch_plugin_update(), "99.0.0")
+        factory.assert_called_once_with("api.github.com", timeout=5)
+        conn.request.assert_called_once_with("GET", "/repos/rkfsociety/AnySharik/releases/latest",
+                                            headers={"User-Agent": "AnySharik-update-check",
+                                                     "Accept": "application/vnd.github+json"})
+        conn.getresponse.return_value.read.assert_called_once_with(256 * 1024 + 1)
+        conn.close.assert_called_once()
+
+    def test_update_errors_do_not_report_a_version(self):
+        conn = Mock()
+        conn.getresponse.return_value.status = 403
+        with patch.object(p.http.client, "HTTPSConnection", return_value=conn):
+            with self.assertRaises(OSError):
+                p._fetch_plugin_update()
+        conn.close.assert_called_once()
+
+
 class LoginWindowTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()

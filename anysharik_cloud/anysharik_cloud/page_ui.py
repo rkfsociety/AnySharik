@@ -1,3 +1,5 @@
+PLUGIN_VERSION = "0.4.1"
+
 PAGE = r"""<!doctype html>
 <html lang="en" data-anysharik-theme="dark">
 <head>
@@ -1832,7 +1834,7 @@ input[type="checkbox"] { accent-color:var(--accent); }
 .sidebar .wb-tabs { border-bottom:0; padding:0 3px; }
 .sidebar .wb-tab { font-size:12px; color:var(--muted); font-weight:600; }
 @media (max-width:860px) {
-  .sidebar .brand { display:none; }
+  .sidebar .brand { padding-bottom:6px; }
 }
 .dashboard-tools > button,.history-toolbar > button,.modal-actions button { min-height:34px; }
 .dashboard-tools > button:not(#language) { padding-inline:14px; }
@@ -2302,6 +2304,21 @@ body .camera-start-button { padding:9px 15px; }
 html body { background:radial-gradient(ellipse at 42% -20%,var(--accent-soft),transparent 58%),var(--canvas); }
 .sidebar { background:linear-gradient(180deg,var(--surface),var(--canvas)); }
 .brand-wordmark { display:grid; gap:0; min-width:0; }
+.brand-left { min-width:0; }
+.brand-left .brand-mark { flex:none; }
+.sidebar .brand { flex-direction:column; align-items:stretch; gap:7px; }
+.brand-version-line { display:flex; align-items:center; flex-wrap:wrap; gap:3px 6px; }
+.plugin-version { display:inline-flex; color:var(--muted); font-size:11px; font-weight:600; font-variant-numeric:tabular-nums; white-space:nowrap; }
+.plugin-update { border:1px solid color-mix(in srgb,var(--accent) 45%,var(--panel-edge)); border-radius:var(--radius-sm); padding:6px 8px; color:var(--accent-text); background:var(--accent-soft); font-size:11px; line-height:1.4; min-width:0; }
+.plugin-update[hidden] { display:none; }
+.plugin-update summary { display:flex; align-items:center; flex-wrap:wrap; gap:4px 6px; cursor:pointer; font-weight:650; list-style:none; }
+.plugin-update summary::-webkit-details-marker { display:none; }
+.plugin-update summary:focus-visible { outline:2px solid var(--accent); outline-offset:2px; border-radius:3px; }
+.plugin-update summary svg { flex:none; }
+.plugin-update p { margin:6px 0 0; color:var(--fg); font-size:11px; }
+.plugin-update-version { white-space:nowrap; }
+.auth-plugin-version { display:flex; justify-content:center; gap:6px; margin-bottom:12px; font-weight:650; }
+#auth-gate .plugin-update { margin:0 0 14px; text-align:left; }
 .brand-wordmark .brand-name { font-size:19px; line-height:1.15; letter-spacing:-.04em; }
 .brand-wordmark .brand-sub { font-size:9px; font-weight:650; letter-spacing:.13em; color:var(--muted); line-height:1.5; }
 .sidebar .brand-mark { background:linear-gradient(145deg,#2cddd4,#168a9d); color:#062526; border:1px solid #65eee688; box-shadow:0 0 16px #27c9c42b; }
@@ -2438,8 +2455,9 @@ html body { background:radial-gradient(ellipse at 42% -20%,var(--accent-soft),tr
     <div class="brand">
       <div class="brand-left">
         <span class="brand-mark" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="m12 2 9 5v10l-9 5-9-5V7zM3 7l9 5 9-5M12 12v10"/></svg></span>
-        <div class="brand-wordmark"><span class="brand-name">AnySharik</span><span class="brand-sub">MISSION CONTROL</span></div>
+        <div class="brand-wordmark"><div class="brand-version-line"><span class="brand-name">AnySharik</span><span class="plugin-version">v__ANYSHARIK_VERSION__</span></div><span class="brand-sub">MISSION CONTROL</span></div>
       </div>
+      <details class="plugin-update" hidden><summary><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V3m-5 5 5-5 5 5M4 16v4h16v-4"/></svg><span>Update available</span><span class="plugin-update-version"></span></summary><p>Update AnySharik through File → Plugins in OrcaSlicer.</p></details>
     </div>
     <div class="wb-tabs">
       <span class="wb-tab">Cloud Printers</span>
@@ -3015,6 +3033,8 @@ html body { background:radial-gradient(ellipse at 42% -20%,var(--accent-soft),tr
 const q = id => document.getElementById(id);
 const ru = {
   "Done":"Готово",
+  "Update available":"Доступно обновление",
+  "Update AnySharik through File → Plugins in OrcaSlicer.":"Обновите AnySharik через Файл → Плагины в OrcaSlicer.",
   "Quick actions":"Быстрые действия","Diagnostics":"Диагностика",
   "Appearance":"Внешний вид","Graphite":"Графит","Nebula":"Туманность","Amber":"Янтарь","Forest":"Лес","Arctic":"Арктика",
   "Interface density":"Плотность интерфейса","Standard":"Стандартная","Compact":"Компактная","Animations":"Анимации","System preference":"Как в системе","Reduced motion":"Минимум анимаций",
@@ -4872,8 +4892,33 @@ function resetDevice() {
   showTransport();
 }
 
+function renderPluginUpdate(version) {
+  const current = document.querySelector(".plugin-version").textContent.slice(1);
+  const parse = value => typeof value === "string" && /^[0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}$/.test(value) ? value.split(".").map(Number) : null;
+  const latest = parse(version), installed = parse(current);
+  let newer = false;
+  if (latest && installed) {
+    for (let i=0;i<3;i++) {
+      if (latest[i] !== installed[i]) { newer = latest[i] > installed[i]; break; }
+    }
+  }
+  document.querySelectorAll(".plugin-update").forEach(notice => {
+    notice.hidden = !newer;
+    notice.querySelector(".plugin-update-version").textContent = newer ? "v"+version : "";
+    if (!newer) notice.open = false;
+  });
+}
+function requestPluginUpdate() {
+  orca.postMessage({action:"check_plugin_update"});
+}
+setInterval(requestPluginUpdate, 15 * 60 * 1000);
+
 orca.onMessage(d => {
   if (!d || typeof d !== "object") return;
+  if (Object.hasOwn(d,"plugin_latest_version")) {
+    renderPluginUpdate(d.plugin_latest_version);
+    return;
+  }
   if (d.diagnostics_request !== undefined) {
     if (d.diagnostics_request === diagnosticsRequest &&
         q("account-modal").classList.contains("open") &&
@@ -5220,6 +5265,8 @@ setInterval(() => {
 </script>
 <div id="auth-gate" style="position:fixed;inset:0;background:radial-gradient(ellipse at top,var(--accent-soft),transparent 65%),var(--bg);display:grid;place-items:center;z-index:1000">
   <div style="width:min(420px,calc(100vw - 40px));background:var(--surface);border:1px solid var(--border);border-radius:18px;box-shadow:0 24px 60px #0004;padding:32px;text-align:center">
+    <div class="auth-plugin-version">AnySharik <span class="plugin-version">v__ANYSHARIK_VERSION__</span></div>
+    <details class="plugin-update" hidden><summary><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V3m-5 5 5-5 5 5M4 16v4h16v-4"/></svg><span>Update available</span><span class="plugin-update-version"></span></summary><p>Update AnySharik through File → Plugins in OrcaSlicer.</p></details>
     <h2 style="margin:0 0 12px;font-size:17px">Sign in to Anycubic Cloud</h2>
     <p id="auth-gate-text" style="color:var(--muted);line-height:1.5;margin:0 0 20px">Sign in is required before you can use printer controls.</p>
     <button id="auth-gate-button" class="primary">Sign in</button>
@@ -5235,7 +5282,8 @@ setInterval(() => {
   translateLabels();
   updateMotion();
   orca.postMessage({action:"load"});
+  requestPluginUpdate();
 })();
 </script>
 </body>
-</html>"""
+</html>""".replace("__ANYSHARIK_VERSION__", PLUGIN_VERSION)
