@@ -105,6 +105,33 @@ def main():
         assert page.locator("#ace-tray button").first.is_disabled()
         assert page.locator("#btn-pause").is_disabled()
         assert page.locator("#btn-cancel").is_disabled()
+        assert page.evaluate("""() => {
+            samples.length = 0;
+            const now = Date.now();
+            for (let i=0; i<=2400; i++) recordTemperature(now-600000+i*250, 210+i%4, 60);
+            return samples.length === 601 &&
+                samples[0].at === now-599250 &&
+                samples[600].at === now &&
+                samples[0].nozzle === 213;
+        }"""), "Continuous telemetry must retain bounded ten-minute history"
+        assert page.evaluate("""() => {
+            const now = Date.now();
+            recordTemperature(now+100, 222, 61);
+            if (samples.length !== 601 || samples[600].nozzle !== 222) return false;
+            recordTemperature(now+601000, 225, 62);
+            if (samples.length !== 1) return false;
+            recordTemperature(now, 230, null);
+            if (samples.length !== 1 || samples[0].at !== now) return false;
+            recordTemperature(now+1000, NaN, Infinity);
+            return samples.length === 1;
+        }"""), "Bucket replacement, expiration, clock rollback and invalid values"
+        assert page.evaluate("""() => {
+            plotTemperatures();
+            const canvas = document.getElementById("plot");
+            const width = canvas.width, height = canvas.height;
+            plotTemperatures();
+            return canvas.width === width && canvas.height === height;
+        }""")
         if errors:
             raise RuntimeError("; ".join(errors))
         browser.close()

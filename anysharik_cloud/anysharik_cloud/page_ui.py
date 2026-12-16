@@ -4012,6 +4012,36 @@ function renderStatus(s, isMqtt) {
 }
 
 const samples = [];
+const TEMPERATURE_WINDOW_MS = 600000;
+const TEMPERATURE_SAMPLE_LIMIT = 601;
+function recordTemperature(at, nozzle, bed) {
+  const reading = value => typeof value === "number" && Number.isFinite(value) ? value : null;
+  const sample = {at, nozzle:reading(nozzle), bed:reading(bed)};
+  if (!Number.isFinite(at) || (sample.nozzle === null && sample.bed === null)) return;
+  const last = samples[samples.length-1];
+  // A wall-clock correction must not leave the history out of order.
+  if (last && at < last.at) samples.length = 0;
+  // Keep the latest reading in each fixed one-second bucket. Comparing with
+  // the previous reading's age would erase history under continuous MQTT updates.
+  if (samples.length && Math.floor(samples[samples.length-1].at/1000) === Math.floor(at/1000))
+    samples[samples.length-1] = sample;
+  else samples.push(sample);
+  pruneTemperatures(at);
+}
+function pruneTemperatures(now) {
+  let first = 0;
+  while (first < samples.length && samples[first].at < now-TEMPERATURE_WINDOW_MS) first++;
+  first = Math.max(first, samples.length-TEMPERATURE_SAMPLE_LIMIT);
+  if (first > 0) samples.splice(0,first);
+}
+let temperatureFrame = null;
+function scheduleTemperaturePlot() {
+  if (document.hidden || temperatureFrame !== null) return;
+  temperatureFrame = requestAnimationFrame(() => {
+    temperatureFrame = null;
+    if (!document.hidden) plotTemperatures();
+  });
+}
 const plot = q("plot"), sampleTip = q("sample-tip");
 let plotScale, pointerX;
 plot.addEventListener("pointerleave", () => { pointerX = null; sampleTip.hidden = true; });
@@ -4044,11 +4074,14 @@ function plotTemperatures() {
   const canvas = q("plot"), w = canvas.clientWidth, h = canvas.clientHeight;
   if (!w || !h) return;
   const scale = window.devicePixelRatio || 1;
-  canvas.width = w * scale; canvas.height = h * scale;
+  const pixelWidth = Math.max(1,Math.round(w*scale)), pixelHeight = Math.max(1,Math.round(h*scale));
+  if (canvas.width !== pixelWidth) canvas.width = pixelWidth;
+  if (canvas.height !== pixelHeight) canvas.height = pixelHeight;
   const ctx = canvas.getContext("2d");
-  ctx.scale(scale,scale);
-  const now = Date.now(), from = now - 600000;
-  while (samples.length && samples[0].at < from) samples.shift();
+  ctx.setTransform(pixelWidth/w,0,0,pixelHeight/h,0,0);
+  ctx.clearRect(0,0,w,h);
+  const now = Date.now(), from = now - TEMPERATURE_WINDOW_MS;
+  pruneTemperatures(now);
   const max = Math.max(40, ...samples.map(s => Math.ceil(Math.max(s.nozzle||0,s.bed||0)/20)*20));
   const y = value => h-9-value/max*(h-18);
   const range = document.querySelector(".chart-range");
@@ -4106,7 +4139,7 @@ function plotTemperatures() {
     if(lastPoint){ctx.beginPath();ctx.arc(lastPoint.x,lastPoint.top,4,0,Math.PI*2);ctx.fill();}
   }
 }
-new ResizeObserver(plotTemperatures).observe(q("plot"));
+
 
 function showTransport(){
   const age = Date.now() - app.lastAt;
@@ -4273,12 +4306,10 @@ orca.onMessage(d => {
     }
     if (!chosen?.online || !["Idle","Ready"].includes(d.status.state) || d.status.progress > 0) app.motion=false;
     if (chosen?.online && (d.status.nozzle!=null || d.status.bed!=null)) {
-      const sample={at:app.lastAt,nozzle:d.status.nozzle,bed:d.status.bed};
-      if(samples.length && app.lastAt-samples[samples.length-1].at < 1000) samples.pop();
-      samples.push(sample);
+      recordTemperature(app.lastAt,d.status.nozzle,d.status.bed);
     }
     renderStatus(d.status,app.live);
-    plotTemperatures();
+    scheduleTemperaturePlot();
     showTransport();
   }
   updateMotion();
@@ -4359,12 +4390,20 @@ function toggleCameraFullscreen(){const stage=q("camera-video").parentElement;if
 window.addEventListener("beforeunload",stopCamera);
 
 // Preserve readable control sizes; the layout scrolls when space is limited.
-const plotObserver = new ResizeObserver(() => plotTemperatures());
+const plotObserver = new ResizeObserver(scheduleTemperaturePlot);
 plotObserver.observe(q("plot"));
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) {
+    if (temperatureFrame !== null) cancelAnimationFrame(temperatureFrame);
+    temperatureFrame = null;
+    sampleTip.hidden = true;
+  } else scheduleTemperaturePlot();
+});
 
 setInterval(() => {
   if (app.auth && app.selected) {
-    plotTemperatures();
+    pruneTemperatures(Date.now());
+    scheduleTemperaturePlot();
     showTransport();
     updateMotion();
     orca.postMessage({ action: "poll_status" });

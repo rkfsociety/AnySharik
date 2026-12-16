@@ -969,6 +969,14 @@ class PluginTests(unittest.TestCase):
         self.assertIn("setStableMarkup(tray, app.slots.map", html)
         self.assertIn("if (!d.status) renderMaterials()", html)
 
+    def test_temperature_history_uses_fixed_buckets_and_one_observer(self):
+        html = p.CloudPage().get_ui()
+        self.assertIn("const TEMPERATURE_SAMPLE_LIMIT = 601", html)
+        self.assertIn("function recordTemperature(at, nozzle, bed)", html)
+        self.assertIn("function scheduleTemperaturePlot()", html)
+        self.assertEqual(html.count("new ResizeObserver("), 1)
+        self.assertIn("ctx.clearRect(0,0,w,h)", html)
+
     def test_collection_search_exit_and_scope_controls(self):
         html = p.CloudPage().get_ui()
         self.assertIn('id="history-search-exit"',html)
