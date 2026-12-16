@@ -224,6 +224,35 @@ def main():
             window.demoReceive({diagnostics_request:req,diagnostics_report:"late"});
             return q("diagnostics-report").value==="" && q("diagnostics-copy").disabled;
         }"""), "Diagnostics report is local to the current account dialog request"
+        # Full HD monitors have a smaller usable WebView after Orca's chrome
+        # and OS scaling. Check the actual scroll container and key controls.
+        compact = dict(DEMO, status=dict(DEMO["status"],
+            drying=dict(DEMO["status"]["drying"], on=True, remain_min=2874)))
+        page.evaluate("data => window.demoReceive(data)", compact)
+        page.evaluate("() => { if (!russian) switchLanguage(); }")
+        for width, height in ((1920, 1000), (1920, 940), (1666, 835), (1536, 780)):
+            page.set_viewport_size({"width":width, "height":height})
+            page.evaluate("() => document.fonts.ready")
+            layout = page.evaluate("""() => {
+                const root=document.querySelector(".layout");
+                const main=document.querySelector(".main");
+                const chart=q("temperature-history");
+                const controls=["#camera-button",".camera-fullscreen","#native-camera-button",
+                                "#dry-summary","#motion-note","#job-controls","#plot"];
+                const outside=controls.filter(sel=>{
+                    const el=document.querySelector(sel), r=el.getBoundingClientRect();
+                    const card=el.closest(".card").getBoundingClientRect();
+                    return r.width<=0 || r.height<=0 || r.top<card.top-1 ||
+                        r.bottom>card.bottom+1 || r.right>card.right+1 || r.left<card.left-1;
+                });
+                return {height:root.clientHeight,scroll:root.scrollHeight,
+                    width:root.clientWidth,scrollWidth:root.scrollWidth,
+                    chartBottom:chart.getBoundingClientRect().bottom,
+                    mainBottom:main.getBoundingClientRect().bottom, outside};
+            }""")
+            assert layout["scroll"] <= layout["height"] + 1, (width,height,layout)
+            assert layout["scrollWidth"] <= layout["width"] + 1, (width,height,layout)
+            assert layout["chartBottom"] <= height + 1 and not layout["outside"], (width,height,layout)
         if errors:
             raise RuntimeError("; ".join(errors))
         browser.close()

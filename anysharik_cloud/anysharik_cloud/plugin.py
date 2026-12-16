@@ -7,7 +7,7 @@
 # name = "AnySharik"
 # description = "Anycubic Cloud printer control, printing and telemetry. Full access in plugin Permissions recommended for stable operation."
 # author = "AnySharik"
-# version = "0.3.89"
+# version = "0.3.90"
 # ///
 from __future__ import annotations
 
@@ -487,7 +487,7 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
         return "AnySharik printer agent"
 
     def get_agent_info(self):
-        return orca.printer_agent.AgentInfo(AGENT_ID, "AnySharik", "0.3.89", "Anycubic Cloud")
+        return orca.printer_agent.AgentInfo(AGENT_ID, "AnySharik", "0.3.90", "Anycubic Cloud")
 
     def diagnostics_report(self):
         """Local, allowlisted support snapshot. No network calls or identifiers."""
@@ -505,7 +505,7 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
             status = _normalize_status(cached[1]) if cached else {}
             self._annotate_fan_age(status)
             lines = [
-                "AnySharik 0.3.89",
+                "AnySharik 0.3.90",
                 "Cloud session: " + ("yes" if load_state().get("token") else "no"),
                 "Printer selected: " + ("yes" if self.selected else "no"),
                 "Printer count: " + str(len(self.printers)),

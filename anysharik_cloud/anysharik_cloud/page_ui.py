@@ -1981,6 +1981,64 @@ body .history-filters input:focus,body .history-filters select:focus { outline:2
 #camera-button.cam-overlay.stop { background:#b82e40; }
 .camera-fullscreen { width:46px; height:46px; border:1px solid #ffffff26; background:#202b33dd; }
 @media(prefers-reduced-motion:reduce) { .camera-stage.connecting:has(video[hidden])::before { animation:none; } }
+/* A Full HD display has less usable height inside the Orca tab.
+   Use the WebView viewport, not monitor resolution; retain natural layout
+   and scrolling as a fallback for genuinely small windows. */
+@media (min-width:1181px) and (max-height:1100px) {
+  .layout { grid-template-columns:clamp(210px,14vw,270px) minmax(0,1fr); }
+  .main { padding:12px 16px; gap:10px; }
+  .dashboard-tools { padding:0 0 8px; gap:8px; flex:none; }
+  .dashboard-tools > button { min-height:32px; padding-block:5px; }
+  .grid { grid-template-rows:auto auto; gap:10px; flex:1 0 auto; }
+  .grid > .card { padding:12px 14px; }
+  .grid .card-head { margin-bottom:8px; flex:none; }
+  .grid .card-title { font-size:clamp(15px,.9vw,18px); }
+  .grid .job-body { gap:14px; margin-bottom:8px; min-height:96px; padding:0; }
+  .card-job .ring-wrap,.card-job .ring { width:clamp(94px,12vh,116px); }
+  .card-job .job-state { font-size:clamp(22px,1.45vw,28px); }
+  .job-meta { gap:3px; }
+  .job-stats { gap:5px; margin-bottom:8px; }
+  .job-stat { padding:5px 8px; gap:2px; }
+  .controls button { min-height:32px; padding-block:5px; }
+  .card-temps .control-grid { gap:7px; grid-template-rows:repeat(2,minmax(0,1fr)); }
+  .card-temps .control-tile { padding:7px 9px; gap:4px; }
+  .card-temps .control-tile .metric-label { min-height:0; font-size:12px; }
+  .card-temps .control-tile .metric-val:not(#light-state) { font-size:clamp(19px,1.3vw,25px); }
+  .control-tile .metric-label + div { min-height:0; }
+  .card .switch,.control-tile .metric-label svg { zoom:1; }
+  #speed-mode-group { padding:2px; gap:2px; }
+  #speed-mode-group button { padding:4px 8px; }
+  .card-info .device-card-body { zoom:1; }
+  #card-camera .camera-stage:not(:fullscreen) {
+    width:min(100%,calc(clamp(132px,22vh,225px) * 16 / 9));
+    aspect-ratio:16 / 9;
+  }
+  #card-camera .camera-stage button { zoom:1; }
+  #camera-button.cam-overlay,.camera-fullscreen { width:36px; height:36px; bottom:9px; }
+  #camera-button.cam-overlay { left:9px; }
+  .camera-fullscreen { right:9px; }
+  .native-camera-row { padding-top:6px; gap:5px; }
+  .native-camera-row button { padding:5px 9px; }
+  .seg-tab { padding:4px 10px; }
+  #card-materials:not(.external) .ace-tray { gap:6px; margin-bottom:6px; }
+  #card-materials:not(.external) .spool-slot { min-height:0; padding:6px 3px; gap:5px; justify-content:center; }
+  #card-materials:not(.external) .spool-num { min-width:20px; height:18px; font-size:11px; }
+  #card-materials:not(.external) .spool-drum { width:clamp(35px,5vh,48px); zoom:1; margin-top:1px; }
+  #card-materials .drying-sep { padding-top:6px; gap:5px; }
+  .dry-summary { padding:5px 8px; font-size:11px; gap:6px; }
+  #card-axis .step-switch { margin-bottom:6px; }
+  #card-axis .step-btn { padding:4px 7px; }
+  .axis-group { padding:5px; gap:5px; }
+  #card-axis .dpad { width:min(100%,clamp(126px,16vh,165px)); gap:4px; }
+  #card-axis .z-rail { gap:5px; }
+  #card-axis .z-rail button { min-height:34px; padding:4px; }
+  #card-axis .axis-hint { margin-top:6px; padding:5px 7px; font-size:12px; }
+  .temperature-history { flex:0 0 auto; padding:10px 14px; gap:3px; }
+  .temperature-history .card-head { margin:0; }
+  .temperature-history .legend span { padding:3px 6px; }
+  #plot { flex:none; height:clamp(66px,10vh,110px); min-height:0; margin:2px 0; }
+  .chart-range { font-size:12px; }
+}
 </style>
 </head>
 <body>
