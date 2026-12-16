@@ -56,6 +56,34 @@ class PluginUpdateTests(unittest.TestCase):
         conn.getresponse.return_value.read.assert_called_once_with(256 * 1024 + 1)
         conn.close.assert_called_once()
 
+    def test_update_worker_deduplicates_caches_and_preserves_known_result_offline(self):
+        agent = Params(_lock=p.threading.RLock(), _closed=p.threading.Event(),
+                       _update_pages=[], _update_next=0.0, _update_known=False,
+                       _update_latest=None, _update_worker=Mock(),
+                       _check_plugin_update=Mock(), _post=Mock())
+        page, other = Mock(), Mock()
+        with patch.object(p.time, "monotonic", return_value=100):
+            p.CloudAgent.check_plugin_update(agent, page)
+            p.CloudAgent.check_plugin_update(agent, page)
+            p.CloudAgent.check_plugin_update(agent, other)
+            agent._update_worker.submit.assert_called_once_with(agent._check_plugin_update)
+            self.assertEqual(agent._update_pages, [page, other])
+            with patch.object(p, "_fetch_plugin_update", return_value="99.0.0"):
+                p.CloudAgent._check_plugin_update(agent)
+            self.assertEqual(agent._update_next, 100 + p._UPDATE_INTERVAL)
+            self.assertEqual(agent._post.call_count, 2)
+            self.assertEqual(agent._update_pages, [])
+            p.CloudAgent.check_plugin_update(agent, page)
+            agent._post.assert_called_with(page, {"plugin_latest_version": "99.0.0"})
+            agent._update_worker.submit.assert_called_once()
+        with patch.object(p.time, "monotonic", return_value=2000):
+            p.CloudAgent.check_plugin_update(agent, page)
+            with patch.object(p, "_fetch_plugin_update", side_effect=OSError):
+                p.CloudAgent._check_plugin_update(agent)
+            self.assertEqual(agent._update_next, 2000 + p._UPDATE_RETRY)
+            self.assertEqual(agent._update_latest, "99.0.0")
+            agent._post.assert_called_with(page, {"plugin_latest_version": "99.0.0"})
+
     def test_update_errors_do_not_report_a_version(self):
         conn = Mock()
         conn.getresponse.return_value.status = 403

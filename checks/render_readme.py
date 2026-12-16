@@ -61,6 +61,7 @@ def main():
         """)
         page.clock.set_fixed_time(datetime(2026, 12, 16, 8, 36, tzinfo=timezone.utc))
         page.goto(source.as_uri(), wait_until="load")
+        assert page.evaluate("() => demoMessages.some(m => m.action === 'check_plugin_update')")
         page.evaluate("data => window.demoReceive(data)", DEMO)
         page.evaluate("""() => {
             samples.length = 0;
@@ -132,9 +133,9 @@ def main():
         assert page.locator("#panel-settings-title").inner_text() == "Panel settings"
         page.keyboard.press("Escape")
         assert page.locator("#panel-settings-modal").is_hidden()
+        assert page.locator("#panel-settings-button").evaluate("(el) => el === document.activeElement")
         assert page.locator(".sidebar .plugin-version").inner_text().startswith("v")
         assert page.locator(".sidebar .plugin-update").is_hidden()
-        assert page.evaluate("() => demoMessages.some(m => m.action === 'check_plugin_update')") or page.evaluate("() => { requestPluginUpdate(); return demoMessages.some(m => m.action === 'check_plugin_update'); }")
         page.evaluate("() => demoReceive({plugin_latest_version:'99.0.0'})")
         assert page.locator(".sidebar .plugin-update").is_visible()
         assert page.locator(".sidebar .plugin-update-version").inner_text() == "v99.0.0"
@@ -145,8 +146,6 @@ def main():
         page.evaluate("() => switchLanguage()")
         page.evaluate("() => demoReceive({plugin_latest_version:'0.0.1'})")
         assert page.locator(".sidebar .plugin-update").is_hidden()
-        page.locator("#panel-settings-button").focus()
-        assert page.locator("#panel-settings-button").evaluate("(el) => el === document.activeElement")
         assert page.locator("#progress-text").inner_text() == "64%"
         assert page.locator("#job-file").inner_text() == "Phone holder"
         page.evaluate("document.fonts.ready")
