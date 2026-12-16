@@ -44,7 +44,7 @@ def main():
         source.write_text(PAGE, encoding="utf-8")
         browser = pw.chromium.launch()
         context = browser.new_context(
-            viewport={"width": 1600, "height": 1100}, device_scale_factor=1,
+            viewport={"width": 1666, "height": 835}, device_scale_factor=1,
             color_scheme="dark", locale="en-US", timezone_id="UTC",
         )
         # No real cloud, printer, credentials or bridge calls are used.
@@ -237,8 +237,8 @@ def main():
                 const root=document.querySelector(".layout");
                 const main=document.querySelector(".main");
                 const chart=q("temperature-history");
-                const controls=["#camera-button",".camera-fullscreen","#native-camera-button",
-                                "#dry-summary","#motion-note","#job-controls","#plot"];
+                const controls=[".camera-start-button",".camera-fullscreen","#native-camera-button",
+                                "#dry-summary","#motion-note","#job-controls","#plot","#quick-controls"];
                 const outside=controls.filter(sel=>{
                     const el=document.querySelector(sel), r=el.getBoundingClientRect();
                     const card=el.closest(".card").getBoundingClientRect();
@@ -253,6 +253,17 @@ def main():
             assert layout["scroll"] <= layout["height"] + 1, (width,height,layout)
             assert layout["scrollWidth"] <= layout["width"] + 1, (width,height,layout)
             assert layout["chartBottom"] <= height + 1 and not layout["outside"], (width,height,layout)
+            assert page.evaluate("""() => {
+                const job=document.querySelector(".card-job").getBoundingClientRect();
+                const camera=q("card-camera").getBoundingClientRect();
+                const device=document.querySelector(".card-info").getBoundingClientRect();
+                const instruments=document.querySelector(".card-temps").getBoundingClientRect();
+                return job.top===camera.top && job.right<=camera.left+1 &&
+                    device.bottom<=instruments.top+1 && camera.width>=job.width;
+            }"""), "Mission Control layout groups print, camera and instruments"
+        page.evaluate("() => openDeviceDiagnostics()")
+        assert page.locator("#support-diagnostics").evaluate("(el) => el.open")
+        page.evaluate("() => closeAccountModal()")
         if errors:
             raise RuntimeError("; ".join(errors))
         browser.close()

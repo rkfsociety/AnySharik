@@ -2057,6 +2057,120 @@ body .history-filters input:focus,body .history-filters select:focus { outline:2
   .temperature-history { padding-block:8px; }
   #plot { height:clamp(64px,9vh,76px); }
 }
+/* AnySharik Mission Control: the print and live view share a workspace,
+   with compact device instruments and a separate service/analytics row. */
+.main { --cockpit-edge:color-mix(in srgb,var(--accent) 23%,var(--panel-edge)); }
+.monitor-group,.machine-group,.analytics-row { min-width:0; display:grid; gap:10px; }
+.monitor-group { grid-template-columns:minmax(0,1fr) minmax(0,1.18fr); border:1px solid var(--cockpit-edge); border-radius:var(--radius-lg); background:linear-gradient(125deg,var(--accent-soft),transparent 58%),var(--surface); box-shadow:var(--shadow-card); gap:0; }
+.monitor-group > .card { border:0; box-shadow:none; background:transparent; min-width:0; padding:14px; }
+.monitor-group > .card-job { border-right:1px solid var(--panel-edge); border-radius:var(--radius-lg) 0 0 var(--radius-lg); }
+.machine-group { grid-template-rows:auto 1fr; }
+.analytics-row { grid-template-columns:minmax(0,2fr) minmax(0,1fr); align-items:stretch; }
+.analytics-row > .card { min-width:0; }
+.quick-actions .card-head { margin:0 0 8px; }
+.quick-grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:6px; flex:1; }
+.quick-grid button { display:flex; flex-direction:column; align-items:center; justify-content:center; gap:6px; min-width:0; min-height:44px; padding:6px 3px; font-size:11px; line-height:1.25; color:var(--muted); overflow-wrap:anywhere; }
+.quick-grid button svg { flex:none; color:var(--accent-text); }
+.quick-grid button:hover { color:var(--fg); }
+#card-camera .camera-stage:not(:fullscreen) { width:100%; min-height:140px; height:auto; flex:1 0 auto; aspect-ratio:16/9; margin:0; }
+#card-camera .card-head { gap:6px; }
+#card-camera .camera-stage:has(video[hidden])::before { transform:translateY(-65%); width:48px; height:48px; border-radius:12px; }
+#card-camera .camera-stage.connecting:has(video[hidden])::before { width:36px; height:36px; transform:translateY(-35%); }
+.camera-start-panel { position:absolute; inset:0; display:none; align-items:center; justify-content:center; flex-direction:column; padding-top:66px; gap:6px; color:#b9c9d7; font-size:11px; text-align:center; }
+.camera-stage:has(video[hidden]):not(.connecting) .camera-start-panel { display:flex; }
+body .camera-start-button { display:inline-flex; align-items:center; gap:6px; background:#174c4b; border-color:#368a84; color:#e4fffa; padding:7px 12px; font-size:13px; border-radius:8px; }
+.camera-stage:has(video[hidden]):not(.connecting) #camera-button { visibility:hidden; }
+.camera-stage:fullscreen .camera-start-panel { padding-top:90px; }
+.camera-stage #camera-video { object-fit:contain; }
+.card-info .device-card-body { gap:8px; }
+.card-info .device-preview { width:58px; height:66px; padding:4px; }
+.card-info .device-title-row { flex-direction:row; align-items:center; flex-wrap:wrap; gap:4px 8px; }
+.card-info .device-details { gap:3px; }
+.card-info .device-kv { gap:2px 8px; font-size:11px; }
+.card-info .device-dots { margin-top:4px; }
+.machine-group .card-info .card-head { margin-bottom:4px; }
+.machine-group .card-temps .card-head { margin-bottom:6px; }
+@media (min-width:1181px) {
+  .grid { grid-template-columns:repeat(12,minmax(0,1fr)); grid-template-rows:auto auto; align-items:stretch; }
+  .monitor-group { grid-column:span 8; }
+  .machine-group { grid-column:span 4; }
+  #card-materials,#card-axis { grid-column:span 6; }
+  .monitor-group .job-body { flex:1; align-items:center; }
+  .monitor-group .card-job .job-stats { margin-top:auto; }
+  .monitor-group .card-job .ring-wrap,.monitor-group .card-job .ring { width:clamp(86px,7vw,125px); }
+  .monitor-group .card-job .job-state { font-size:clamp(21px,1.55vw,30px); }
+  .monitor-group .card-job .job-body { gap:12px; }
+  .machine-group > .card { padding:10px 12px; }
+  .machine-group .card-temps .control-tile { padding:5px 8px; gap:3px; }
+  .machine-group .card-temps .control-tile .metric-val:not(#light-state) { font-size:clamp(18px,1.2vw,24px); }
+  .machine-group .card-temps .control-tile .metric-label { font-size:12px; min-height:0; }
+  .machine-group .card-temps .control-tile .metric-label + div { min-height:0; }
+  .machine-group .card-temps .control-grid { gap:5px; }
+  .machine-group .card-temps > div:last-child { margin-top:6px !important; padding-top:5px !important; }
+  .machine-group .card-temps #speed-mode-group button { padding:3px 7px; }
+  #card-materials:not(.external) { display:grid; grid-template-columns:minmax(0,1fr) minmax(112px,.32fr); grid-template-rows:auto auto 1fr; column-gap:10px; }
+  #card-materials:not(.external) .card-head { grid-column:1/-1; }
+  #card-materials:not(.external) .seg-tabs { grid-column:1; }
+  #card-materials:not(.external) .ace-tray { grid-column:1; margin:0; }
+  #card-materials:not(.external) .drying-sep { grid-column:2; grid-row:2/4; align-content:center; border-top:0; border-left:1px solid var(--panel-edge); padding:0 0 0 10px; }
+  #card-materials:not(.external) .dry-summary { flex-wrap:wrap; gap:5px; }
+  #card-materials:not(.external) .dry-summary > span:last-child { display:none; }
+  #card-materials:not(.external) .spool-slot { justify-content:center; min-height:0; }
+  #card-axis .axis-stage { grid-template-columns:minmax(0,1.3fr) minmax(0,1fr); }
+  #card-axis .axis-group { flex-direction:row; gap:12px; }
+  #card-axis .dpad { width:min(100%,clamp(104px,13vh,150px)); }
+  #card-axis .axis-hint { margin-top:5px; }
+  #card-axis .z-rail button { min-height:30px; }
+  .analytics-row .temperature-history { flex:1; }
+  .quick-actions { padding:10px 12px; }
+}
+@media(min-width:1181px) and (max-height:1100px) {
+  .monitor-group > .card { padding:10px 12px; }
+  .monitor-group .card-head { margin-bottom:7px; }
+  .monitor-group .job-body { min-height:84px; }
+  .monitor-group .card-job .job-stats { gap:4px; }
+  .monitor-group .card-job .job-stat { padding:5px; }
+  .monitor-group .card-job .controls { gap:4px; }
+  #card-camera .camera-stage:not(:fullscreen) { min-height:140px; aspect-ratio:auto; flex:1; }
+  #card-camera .native-camera-row { padding-top:6px; }
+  .machine-group .card-info .device-preview { height:54px; width:48px; }
+  .machine-group .card-info .card-head { margin:0 0 3px; }
+  .machine-group .card-info .more-btn { height:22px; }
+  .machine-group .card-info .device-dots { margin-top:2px; }
+  .machine-group .card-temps .control-tile { min-height:52px; }
+  #card-materials:not(.external) .spool-slot { padding:6px 3px; gap:4px; }
+  #card-materials:not(.external) .spool-drum { width:clamp(32px,4.7vh,46px); }
+  .analytics-row #plot { height:clamp(64px,9vh,95px); }
+  .analytics-row .quick-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .quick-grid button { flex-direction:row; font-size:12px; min-height:32px; }
+}
+@media(min-width:1181px) and (max-height:800px) {
+  .monitor-group,.machine-group,.analytics-row { gap:7px; }
+  .monitor-group { gap:0; }
+  .monitor-group > .card,.machine-group > .card { padding:7px 10px; }
+  .machine-group .card-info .device-kv { gap:1px 6px; }
+  .machine-group .card-temps .control-tile { min-height:48px; padding:4px 6px; }
+  .machine-group .card-temps .control-tile .metric-val:not(#light-state) { font-size:19px; }
+  #card-axis .dpad { width:min(100%,112px); }
+  #card-axis .z-rail { gap:4px; }
+  #card-axis .z-rail button { min-height:29px; }
+  #card-materials:not(.external) .spool-drum { width:34px; }
+  .analytics-row #plot { height:64px; }
+  .quick-actions { padding:8px 10px; }
+}
+@media(max-width:1180px) {
+  .monitor-group,.machine-group { grid-column:1/-1; }
+  .machine-group { grid-template-columns:repeat(2,minmax(0,1fr)); grid-template-rows:auto; }
+  .analytics-row { grid-template-columns:1fr; }
+}
+@media(max-width:700px) {
+  .monitor-group,.machine-group { grid-template-columns:1fr; }
+  .monitor-group > .card-job { border-right:0; border-bottom:1px solid var(--panel-edge); }
+  .quick-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
+}
+/* Keep a distinct, restrained console look within either Orca theme. */
+.monitor-group .card-job .ring { box-shadow:0 0 24px color-mix(in srgb,var(--job-tone) 15%,transparent); }
+.machine-group .card-info,.analytics-row .quick-actions { background:linear-gradient(140deg,var(--accent-soft),transparent 65%),var(--surface); }
 </style>
 </head>
 <body>
@@ -2165,6 +2279,7 @@ body .history-filters input:focus,body .history-filters select:focus { outline:2
       <button id="language" onclick="switchLanguage()">RU</button>
     </div>
     <div class="grid">
+      <div class="monitor-group">
       <section class="card card-job">
         <div class="card-head">
           <span class="card-title" id="printer-title">No printer selected</span>
@@ -2204,7 +2319,68 @@ body .history-filters input:focus,body .history-filters select:focus { outline:2
           </button>
         </div>
       </section>
-
+      <section class="card" id="card-camera">
+        <div class="card-head"><span class="card-title">Camera</span><span id="camera-state">Camera stopped</span></div>
+        <div class="camera-stage">
+          <video id="camera-video" playsinline autoplay muted hidden></video>
+          <div class="camera-start-panel">
+            <button type="button" class="camera-start-button" onclick="toggleCamera()"><svg width="19" height="19" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="m8 5 12 7-12 7z"/></svg><span>Start camera</span></button>
+            <span>Live view from the printer</span>
+          </div>
+          <span class="camera-connecting-hint" role="status">Connecting</span>
+          <button id="camera-button" class="cam-overlay" onclick="toggleCamera()" title="Start camera">Start camera</button>
+          <button class="camera-fullscreen" onclick="toggleCameraFullscreen()" title="Fullscreen" aria-label="Fullscreen">⛶</button>
+        </div>
+        <div class="native-camera-row"><button id="native-camera-button" type="button" disabled onclick="toggleNativeCamera()">Share snapshots with Orca</button><span id="native-camera-state" role="status"></span></div>
+      </section>
+      </div>
+      <div class="machine-group">
+      <section class="card card-info">
+        <div class="card-head">
+          <span class="card-title">About Device</span>
+          <button class="more-btn" onclick="toggleDeviceMenu(event)" title="Device options">&#8943;</button>
+        </div>
+        <div id="device-menu" class="device-menu">
+          <button onclick="closeDeviceMenu();openFirmwareModal()">Firmware info</button>
+          <button onclick="closeDeviceMenu();openDetailsModal()">Details</button>
+          <button onclick="closeDeviceMenu();refreshPrinters()">Refresh printers</button>
+          <button onclick="closeDeviceMenu();openAccountModal()">Account settings</button>
+          <hr>
+          <button class="danger-item" onclick="closeDeviceMenu();logoutAccount()">Disconnect</button>
+        </div>
+        <div class="device-card-body">
+          <div class="device-preview" id="device-slide-icon">
+            <svg width="100%" height="100%" aria-hidden="true"><use href="#printer-art"/></svg>
+          </div>
+          <div class="device-details" id="device-slide-0">
+            <div class="device-title-row">
+              <div class="device-name" id="info-name">-</div>
+              <span class="badge" id="info-online-badge"><span class="dot" id="info-online-dot"></span><span id="info-online">-</span></span>
+            </div>
+            <div class="device-kv">
+              <span class="k">Model</span><span class="v" id="info-model">-</span>
+              <span class="k">CN</span><span class="v"><span id="info-id">-</span> <button class="copy-btn" onclick="copyDeviceCn()" title="Copy CN"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button></span>
+              <span class="k">Firmware</span><span class="v" id="info-fw">-</span>
+            </div>
+          </div>
+          <div class="device-details" id="device-slide-1" style="display:none">
+            <div class="device-title-row">
+              <div class="device-name" id="ace-name">ACE Pro</div>
+              <span class="badge" id="ace-badge"><span class="dot"></span><span id="ace-status">Not connected</span></span>
+            </div>
+            <div class="device-kv">
+              <span class="k">Firmware</span><span class="v" id="ace-fw">-</span>
+              <span class="k">Temp</span><span class="v" id="ace-temp">--</span>
+              <span class="k">Telemetry</span><span class="v" id="info-telemetry">Idle</span>
+            </div>
+          </div>
+          <button class="device-slide-nav" onclick="setDeviceSlide(app.deviceSlide ? 0 : 1)" title="Switch device view" id="device-slide-arrow">&rsaquo;</button>
+        </div>
+        <div class="device-dots">
+          <button class="device-dot-btn active" id="device-dot-0" onclick="setDeviceSlide(0)" title="Printer"></button>
+          <button class="device-dot-btn" id="device-dot-1" onclick="setDeviceSlide(1)" title="ACE Pro"></button>
+        </div>
+      </section>
       <section class="card card-temps">
         <div class="card-head">
           <span class="card-title">Control</span>
@@ -2268,66 +2444,7 @@ body .history-filters input:focus,body .history-filters select:focus { outline:2
           </div>
         </div>
       </section>
-
-      <section class="card card-info">
-        <div class="card-head">
-          <span class="card-title">About Device</span>
-          <button class="more-btn" onclick="toggleDeviceMenu(event)" title="Device options">&#8943;</button>
-        </div>
-        <div id="device-menu" class="device-menu">
-          <button onclick="closeDeviceMenu();openFirmwareModal()">Firmware info</button>
-          <button onclick="closeDeviceMenu();openDetailsModal()">Details</button>
-          <button onclick="closeDeviceMenu();refreshPrinters()">Refresh printers</button>
-          <button onclick="closeDeviceMenu();openAccountModal()">Account settings</button>
-          <hr>
-          <button class="danger-item" onclick="closeDeviceMenu();logoutAccount()">Disconnect</button>
-        </div>
-        <div class="device-card-body">
-          <div class="device-preview" id="device-slide-icon">
-            <svg width="100%" height="100%" aria-hidden="true"><use href="#printer-art"/></svg>
-          </div>
-          <div class="device-details" id="device-slide-0">
-            <div class="device-title-row">
-              <div class="device-name" id="info-name">-</div>
-              <span class="badge" id="info-online-badge"><span class="dot" id="info-online-dot"></span><span id="info-online">-</span></span>
-            </div>
-            <div class="device-kv">
-              <span class="k">Model</span><span class="v" id="info-model">-</span>
-              <span class="k">CN</span><span class="v"><span id="info-id">-</span> <button class="copy-btn" onclick="copyDeviceCn()" title="Copy CN"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button></span>
-              <span class="k">Firmware</span><span class="v" id="info-fw">-</span>
-            </div>
-          </div>
-          <div class="device-details" id="device-slide-1" style="display:none">
-            <div class="device-title-row">
-              <div class="device-name" id="ace-name">ACE Pro</div>
-              <span class="badge" id="ace-badge"><span class="dot"></span><span id="ace-status">Not connected</span></span>
-            </div>
-            <div class="device-kv">
-              <span class="k">Firmware</span><span class="v" id="ace-fw">-</span>
-              <span class="k">Temp</span><span class="v" id="ace-temp">--</span>
-              <span class="k">Telemetry</span><span class="v" id="info-telemetry">Idle</span>
-            </div>
-          </div>
-          <button class="device-slide-nav" onclick="setDeviceSlide(app.deviceSlide ? 0 : 1)" title="Switch device view" id="device-slide-arrow">&rsaquo;</button>
-        </div>
-        <div class="device-dots">
-          <button class="device-dot-btn active" id="device-dot-0" onclick="setDeviceSlide(0)" title="Printer"></button>
-          <button class="device-dot-btn" id="device-dot-1" onclick="setDeviceSlide(1)" title="ACE Pro"></button>
-        </div>
-      </section>
-
-      <section class="card" id="card-camera">
-        <div class="card-head"><span class="card-title">Camera</span><span id="camera-state">Camera stopped</span></div>
-        <div class="camera-stage">
-          <video id="camera-video" playsinline autoplay muted hidden></video>
-          <span class="camera-hint">Press ▶ to start</span>
-          <span class="camera-connecting-hint" role="status">Connecting</span>
-          <button id="camera-button" class="cam-overlay" onclick="toggleCamera()" title="Start camera">Start camera</button>
-          <button class="camera-fullscreen" onclick="toggleCameraFullscreen()" title="Fullscreen" aria-label="Fullscreen">⛶</button>
-        </div>
-        <div class="native-camera-row"><button id="native-camera-button" type="button" disabled onclick="toggleNativeCamera()">Share snapshots with Orca</button><span id="native-camera-state" role="status"></span></div>
-      </section>
-
+      </div>
       <section class="card" id="card-materials">
         <div class="card-head">
           <span class="card-title">Materials</span>
@@ -2350,7 +2467,6 @@ body .history-filters input:focus,body .history-filters select:focus { outline:2
           </button>
         </div>
       </section>
-
       <section class="card" id="card-axis">
         <div class="card-head">
           <span class="card-title">Axis Control</span>
@@ -2384,6 +2500,7 @@ body .history-filters input:focus,body .history-filters select:focus { outline:2
         <div id="motion-note" class="axis-hint">Home axes before moving. Check clearance.</div>
       </section>
     </div>
+    <div class="analytics-row">
     <section class="card temperature-history" id="temperature-history">
       <div class="card-head">
         <span class="card-title">Temperature history</span>
@@ -2394,6 +2511,16 @@ body .history-filters input:focus,body .history-filters select:focus { outline:2
       <output id="sample-tip" hidden></output>
       <div class="chart-range"><span>−10 min</span><span>−5 min</span><span>Now</span></div>
     </section>
+    <section class="card quick-actions" aria-label="Quick actions">
+      <div class="card-head"><span class="card-title">Quick actions</span></div>
+      <div class="quick-grid">
+        <button id="quick-controls" type="button" onclick="openControlModal()"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="8" cy="6" r="2" fill="var(--surface-2)"/><circle cx="16" cy="12" r="2" fill="var(--surface-2)"/><circle cx="10" cy="18" r="2" fill="var(--surface-2)"/></svg><span>Control settings</span></button>
+        <button type="button" onclick="openDeviceDiagnostics()"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg><span>Diagnostics</span></button>
+        <button type="button" onclick="openDetailsModal()"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><rect x="4" y="3" width="16" height="18" rx="3"/><path d="M8 8h8M8 12h8M8 16h5"/></svg><span>Details</span></button>
+        <button type="button" onclick="refreshPrinters()"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20 7v5h-5M4 17v-5h5M5 8a8 8 0 0 1 14-1l1 5M4 12l1 5a8 8 0 0 0 14-1"/></svg><span>Refresh printers</span></button>
+      </div>
+    </section>
+    </div>
   </main>
 </div>
 
@@ -2631,6 +2758,8 @@ body .history-filters input:focus,body .history-filters select:focus { outline:2
 <script>
 const q = id => document.getElementById(id);
 const ru = {
+  "Quick actions":"Быстрые действия","Diagnostics":"Диагностика",
+  "Live view from the printer":"Прямой эфир с принтера",
   "Connection diagnostics":"Диагностика соединения",
   "Local report without account or printer identifiers.":"Локальный отчёт без идентификаторов аккаунта и принтера.",
   "Refresh report":"Обновить отчёт","Copy report":"Копировать отчёт",
@@ -3375,6 +3504,11 @@ async function copyDiagnostics() {
     report.focus();report.select();
     showBanner(t("Select and copy the report"),"");
   }
+}
+function openDeviceDiagnostics() {
+  openAccountModal();
+  q("support-diagnostics").open=true;
+  requestDiagnostics();
 }
 function openAccountModal() {
   clearDiagnostics();

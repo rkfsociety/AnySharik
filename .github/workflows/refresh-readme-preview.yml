@@ -6,6 +6,7 @@ on:
     branches: [main]
     paths:
       - "checks/render_readme.py"
+      - "anysharik_cloud/anysharik_cloud/page_ui.py"
       - ".github/workflows/refresh-readme-preview.yml"
 
 permissions:
