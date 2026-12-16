@@ -714,6 +714,24 @@ class PluginTests(unittest.TestCase):
             self.assertNotIn("fan_model", status)
             self.assertEqual(status["fan_age_s"], {})
 
+    def test_manual_refresh_retains_live_fan_measurements(self):
+        agent = self.agent
+        self.api.printers.return_value = [{"id": 1, "name": "Printer"}]
+        self.api.status.return_value = {"id": 1, "device_status": 1,
+            "project": {"task_id": 25, "print_status": 1, "progress": 94}}
+        agent._mqtt_fields = {"fan_speed_pct": (92, 35),
+                              "aux_fan_speed_pct": (92, 0), "box_fan_level": (92, 0)}
+        with patch.object(agent, "_start_mqtt", return_value=True), \
+                patch.object(p.time, "monotonic", return_value=100):
+            agent.refresh_page(self.page)
+            message = self.page.post_message.call_args.args[0]
+            status = message["status"]
+            self.assertEqual((status["fan_model"], status["fan_aux"], status["fan_exhaust"]),
+                             (35, 0, 0))
+            self.assertEqual(status["fan_age_s"]["fan_model"], 8)
+            self.assertEqual(status["progress"], 94)
+            self.assertIn("Model fan: 35% (8 s old)", agent.diagnostics_report())
+
     def test_http_poll_retains_recent_missing_fans_but_not_expired_values(self):
         agent = self.agent
         self.api.status.return_value = {"device_status": 1, "project": {

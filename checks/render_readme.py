@@ -87,14 +87,19 @@ def main():
             root.style.setProperty('--orca-font','monospace');
         }""")
         assert page.evaluate(theme_values) == initial_theme
-        page.evaluate("() => openAccountModal()")
+        assert page.locator("#account-modal #appearance-theme").count() == 0
+        page.locator("#panel-settings-button").click()
+        assert page.locator("#panel-settings-modal").is_visible()
+        assert page.locator("#account-modal").is_hidden()
         page.locator("#appearance-theme").select_option("light")
         assert page.evaluate("() => document.documentElement.dataset.anysharikTheme") == "light"
         assert page.evaluate(theme_values) != initial_theme
         assert page.evaluate("() => localStorage.getItem('anysharik.theme')") == "light"
         page.locator("#appearance-theme").select_option("dark")
         assert page.evaluate(theme_values) == initial_theme
-        page.evaluate("() => closeAccountModal()")
+        page.keyboard.press("Escape")
+        assert page.locator("#panel-settings-modal").is_hidden()
+        assert page.locator("#panel-settings-button").evaluate("(el) => el === document.activeElement")
         assert page.locator("#progress-text").inner_text() == "64%"
         assert page.locator("#job-file").inner_text() == "Phone holder"
         page.evaluate("document.fonts.ready")

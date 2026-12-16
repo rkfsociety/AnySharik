@@ -2280,6 +2280,14 @@ html body { background:radial-gradient(ellipse at 42% -20%,var(--accent-soft),tr
 :root[data-anysharik-theme="light"] #card-camera .camera-stage { background:#15232f; }
 :root[data-anysharik-theme="dark"] .card-temps .control-tile .metric-val { text-shadow:0 1px 5px #00000030; }
 @media(prefers-reduced-motion:reduce) { .printer-item,.card,.brand-mark { transition:none; } }
+.sidebar-foot .panel-settings-button {
+  display:flex; align-items:center; gap:9px; justify-content:flex-start;
+  width:100%; min-height:32px; padding:7px 10px;
+  color:var(--muted); background:transparent; border-color:transparent;
+  font-size:13px;
+}
+.sidebar-foot .panel-settings-button:hover { color:var(--fg); background:var(--surface-2); border-color:var(--panel-edge); }
+.sidebar-foot .panel-settings-button svg { color:var(--accent-text); flex:none; }
 </style>
 </head>
 <body>
@@ -2368,6 +2376,10 @@ html body { background:radial-gradient(ellipse at 42% -20%,var(--accent-soft),tr
     </div>
 
     <div class="sidebar-foot">
+      <button id="panel-settings-button" type="button" class="panel-settings-button" onclick="openPanelSettings()" aria-haspopup="dialog">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="3" fill="var(--surface)"/><circle cx="15" cy="17" r="3" fill="var(--surface)"/></svg>
+        <span>Panel settings</span>
+      </button>
       <button class="account-btn" onclick="openAccountModal()">
         <span class="pill"><span class="dot offline" id="auth-dot"></span><span class="account-email" id="auth-label">Not connected</span></span>
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
@@ -2838,6 +2850,23 @@ html body { background:radial-gradient(ellipse at 42% -20%,var(--accent-soft),tr
     </div>
   </div>
 </div>
+<div id="panel-settings-modal" class="modal-backdrop" onclick="if(event.target===this)closePanelSettings()">
+  <div class="modal account-dialog" role="dialog" aria-modal="true" aria-labelledby="panel-settings-title">
+    <div class="modal-head">
+      <h2 id="panel-settings-title">Panel settings</h2>
+      <button class="banner-close" onclick="closePanelSettings()" title="Close">&times;</button>
+    </div>
+    <div class="permission-note appearance-settings">
+      <label for="appearance-theme"><strong>Panel appearance</strong></label>
+      <select id="appearance-theme" onchange="setPanelTheme(this.value)">
+        <option value="dark">Mission Control dark</option>
+        <option value="light">Mission Control light</option>
+      </select>
+    </div>
+    <p>Changes apply immediately and are saved on this device.</p>
+    <div class="modal-actions"><button class="primary" onclick="closePanelSettings()">Done</button></div>
+  </div>
+</div>
 <div id="account-modal" class="modal-backdrop" onclick="if(event.target===this)closeAccountModal()">
   <div class="modal account-dialog" role="dialog" aria-modal="true" aria-labelledby="account-title">
     <div class="modal-head">
@@ -2852,13 +2881,6 @@ html body { background:radial-gradient(ellipse at 42% -20%,var(--accent-soft),tr
     <div class="permission-note">
       <strong>Permissions</strong>
       <p>For stable operation, enable Full access in Plugins → AnySharik → Permissions if you trust this plugin. This bypasses some OrcaSlicer permission checks.</p>
-    </div>
-    <div class="permission-note appearance-settings">
-      <label for="appearance-theme"><strong>Panel appearance</strong></label>
-      <select id="appearance-theme" onchange="setPanelTheme(this.value)">
-        <option value="dark">Mission Control dark</option>
-        <option value="light">Mission Control light</option>
-      </select>
     </div>
     <details class="permission-note" id="support-diagnostics">
       <summary>Connection diagnostics</summary>
@@ -2882,7 +2904,9 @@ html body { background:radial-gradient(ellipse at 42% -20%,var(--accent-soft),tr
 <script>
 const q = id => document.getElementById(id);
 const ru = {
+  "Done":"Готово",
   "Quick actions":"Быстрые действия","Diagnostics":"Диагностика",
+  "Panel settings":"Настройки панели","Changes apply immediately and are saved on this device.":"Изменения применяются сразу и сохраняются на этом устройстве.",
   "Panel appearance":"Оформление панели","Mission Control dark":"Mission Control · тёмная","Mission Control light":"Mission Control · светлая",
   "Control settings":"Настройки управления","Choose a cloud file":"Выбрать файл для печати",
   "Open print history":"Открыть историю печати",
@@ -3648,9 +3672,21 @@ function setPanelTheme(value) {
   try { localStorage.setItem("anysharik.theme",theme); } catch (_) {}
   scheduleTemperaturePlot();
 }
+function openPanelSettings() {
+  q("appearance-theme").value=document.documentElement.dataset.anysharikTheme==="light"?"light":"dark";
+  q("panel-settings-modal").classList.add("open");
+  q("appearance-theme").focus();
+}
+function closePanelSettings() {
+  if (!q("panel-settings-modal").classList.contains("open")) return;
+  q("panel-settings-modal").classList.remove("open");
+  q("panel-settings-button").focus();
+}
+document.addEventListener("keydown", event => {
+  if(event.key==="Escape" && q("panel-settings-modal").classList.contains("open")) closePanelSettings();
+});
 function openAccountModal() {
   clearDiagnostics();
-  q("appearance-theme").value=document.documentElement.dataset.anysharikTheme==="light"?"light":"dark";
   q("account-profile-status").textContent = t(app.auth ? "Connected" : "Not connected");
   q("account-profile-email").textContent = app.auth ? app.email || "Anycubic Cloud" : "Anycubic Cloud";
   q("account-modal").classList.add("open");

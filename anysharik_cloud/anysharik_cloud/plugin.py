@@ -7,7 +7,7 @@
 # name = "AnySharik"
 # description = "Anycubic Cloud printer control, printing and telemetry. Full access in plugin Permissions recommended for stable operation."
 # author = "AnySharik"
-# version = "0.3.98"
+# version = "0.3.99"
 # ///
 from __future__ import annotations
 
@@ -487,7 +487,7 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
         return "AnySharik printer agent"
 
     def get_agent_info(self):
-        return orca.printer_agent.AgentInfo(AGENT_ID, "AnySharik", "0.3.98", "Anycubic Cloud")
+        return orca.printer_agent.AgentInfo(AGENT_ID, "AnySharik", "0.3.99", "Anycubic Cloud")
 
     def diagnostics_report(self):
         """Local, allowlisted support snapshot. No network calls or identifiers."""
@@ -505,7 +505,7 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
             status = _normalize_status(cached[1]) if cached else {}
             self._annotate_fan_age(status)
             lines = [
-                "AnySharik 0.3.98",
+                "AnySharik 0.3.99",
                 "Cloud session: " + ("yes" if load_state().get("token") else "no"),
                 "Printer selected: " + ("yes" if self.selected else "no"),
                 "Printer count: " + str(len(self.printers)),
@@ -1042,16 +1042,42 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
             if self._start_mqtt(chosen):
                 payload["mqtt"] = False
             try:
+                with self._lock:
+                    generation = self._device_generation
+                    started = time.monotonic()
+                def current():
+                    return (not self._closed.is_set() and selected_id == self.selected
+                            and generation == self._device_generation
+                            and token == load_state().get("token"))
                 raw_status = CloudApi(token).status(selected_id)
-                if self._closed.is_set() or selected_id != self.selected or token != load_state().get("token"):
-                    return
-                self._last_http = time.monotonic()
-                self._poll_failures = 0
-                self._poll_retry_at = 0.0
-                self._status_cache[selected_id] = (self._last_http, raw_status)
-                payload["status"] = self._page_status(selected_id, raw_status)
-                self._annotate_fan_age(payload["status"], http_snapshot=True)
-                payload.update(self._transport(raw_status))
+                with self._lock:
+                    if not current():
+                        return
+                status = self._page_status(selected_id, raw_status, current=current)
+                with self._lock:
+                    if not current():
+                        return
+                    self._last_http = time.monotonic()
+                    self._poll_failures = 0
+                    self._poll_retry_at = 0.0
+                    raw_status = self._merge_http_measurements(raw_status, started)
+                    payload["status"] = self._page_status(selected_id, raw_status, fetch=False)
+                    if status.get("thumbnail"):
+                        payload["status"]["thumbnail"] = status["thumbnail"]
+                    self._annotate_fan_age(payload["status"], http_snapshot=True)
+                    self._status_cache[selected_id] = (self._last_http, raw_status)
+                    payload.update(self._transport(raw_status))
+                    payload["printers"] = [
+                        _extract_device_info(printer, raw_status if int(printer.get("id") or 0) == selected_id else None)
+                        for printer in ps
+                    ]
+                    self._post(page, payload)
+                if self._light_type(selected_id) == 2:
+                    try:
+                        CloudApi(token).query_light(selected_id)
+                    except CloudError:
+                        _log.debug("Light status query unavailable")
+                return
             except AuthError as exc:
                 self._handle_failure(page, token, exc)
                 return
