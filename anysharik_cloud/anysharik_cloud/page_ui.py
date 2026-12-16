@@ -2039,6 +2039,24 @@ body .history-filters input:focus,body .history-filters select:focus { outline:2
   #plot { flex:none; height:clamp(66px,10vh,110px); min-height:0; margin:2px 0; }
   .chart-range { font-size:12px; }
 }
+/* At 125% desktop scaling a Full HD WebView can be only 780px high.
+   Recover space without clipping controls or hiding the temperature graph. */
+@media (min-width:1181px) and (max-height:800px) {
+  .main { padding-block:8px; gap:8px; }
+  .grid { gap:8px; }
+  .grid > .card { padding-block:8px; }
+  .grid .card-head { margin-bottom:6px; }
+  .grid .job-body { margin-bottom:6px; }
+  .job-stats { margin-bottom:6px; }
+  #card-camera .camera-stage:not(:fullscreen) {
+    width:min(100%,calc(clamp(120px,20vh,170px) * 16 / 9));
+  }
+  #card-axis .dpad { width:min(100%,clamp(114px,15vh,150px)); }
+  #card-axis .axis-group { padding-block:4px; gap:4px; }
+  #card-materials:not(.external) .spool-slot { padding-block:4px; gap:4px; }
+  .temperature-history { padding-block:8px; }
+  #plot { height:clamp(64px,9vh,76px); }
+}
 </style>
 </head>
 <body>
