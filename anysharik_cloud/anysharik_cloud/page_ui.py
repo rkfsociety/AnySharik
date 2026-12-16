@@ -2171,6 +2171,46 @@ body .camera-start-button { display:inline-flex; align-items:center; gap:6px; ba
 /* Keep a distinct, restrained console look within either Orca theme. */
 .monitor-group .card-job .ring { box-shadow:0 0 24px color-mix(in srgb,var(--job-tone) 15%,transparent); }
 .machine-group .card-info,.analytics-row .quick-actions { background:linear-gradient(140deg,var(--accent-soft),transparent 65%),var(--surface); }
+/* Compact Mission Control keeps the whole workspace visible inside Full HD
+   WebViews. Use natural rows and retain scrolling below the supported range. */
+@media(min-width:1181px) and (max-height:900px) {
+  .main { padding-block:8px; gap:7px; }
+  .dashboard-tools { padding-bottom:5px; }
+  .grid,.machine-group,.analytics-row { gap:7px; }
+  .grid > .card,.monitor-group > .card,.machine-group > .card { padding-block:8px; }
+  .grid .card-head,.monitor-group .card-head { margin-bottom:5px; }
+  .machine-group .card-info .card-head { margin-bottom:2px; }
+  .machine-group .card-info .device-details { gap:2px; }
+  .machine-group .card-info .device-kv { gap:1px 6px; line-height:1.25; }
+  .machine-group .card-info .device-title-row .badge { padding-block:0; }
+  .machine-group .card-info .device-dots { margin-top:1px; }
+  .machine-group .card-temps .control-tile { min-height:46px; gap:2px; padding:4px 6px; }
+  .machine-group .card-temps .control-tile .metric-val:not(#light-state) { font-size:20px; line-height:1.2; }
+  .machine-group .card-temps .control-tile .metric-label { line-height:1.2; }
+  .machine-group .card-temps > div:last-child { margin-top:4px !important; padding-top:4px !important; }
+  #card-axis .dpad { width:min(100%,108px); }
+  #card-axis .axis-group { padding:4px; gap:6px; }
+  #card-axis .z-rail { gap:4px; }
+  #card-axis .z-rail button { min-height:28px; padding:3px; }
+  #card-axis .step-switch { margin-bottom:4px; }
+  #card-axis .axis-hint { margin-top:4px; padding-block:4px; }
+  #card-materials:not(.external) .spool-slot { padding-block:4px; gap:4px; }
+  #card-materials:not(.external) .spool-drum { width:34px; }
+  .analytics-row .card { padding-block:8px; }
+  .analytics-row .quick-actions .card-head { margin-bottom:5px; }
+  .analytics-row .quick-grid { gap:4px; }
+  .analytics-row .quick-grid button { min-height:28px; padding-block:3px; }
+  .analytics-row #plot { height:64px; }
+}
+@media(min-width:1181px) and (max-height:800px) {
+  .main { padding-block:6px; gap:6px; }
+  .grid,.machine-group,.analytics-row { gap:6px; }
+  .grid > .card,.monitor-group > .card,.machine-group > .card { padding-block:6px; }
+  .machine-group .card-temps .control-tile { min-height:42px; }
+  #card-axis .dpad { width:min(100%,102px); }
+  .analytics-row .card { padding-block:6px; }
+  .analytics-row #plot { height:60px; }
+}
 </style>
 </head>
 <body>

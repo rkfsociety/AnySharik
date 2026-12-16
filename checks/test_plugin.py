@@ -1739,7 +1739,7 @@ class PluginTests(unittest.TestCase):
     def test_temperature_history_is_standalone_and_always_visible(self):
         ui = p.CloudPage().get_ui()
         self.assertIn(
-            '\n    </div>\n    <section class="card temperature-history" id="temperature-history">',
+            '\n    </div>\n    <div class="analytics-row">\n    <section class="card temperature-history" id="temperature-history">',
             ui,
         )
         self.assertIn('<canvas id="plot"></canvas>', ui)

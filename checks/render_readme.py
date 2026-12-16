@@ -248,7 +248,9 @@ def main():
                 return {height:root.clientHeight,scroll:root.scrollHeight,
                     width:root.clientWidth,scrollWidth:root.scrollWidth,
                     chartBottom:chart.getBoundingClientRect().bottom,
-                    mainBottom:main.getBoundingClientRect().bottom, outside};
+                    mainBottom:main.getBoundingClientRect().bottom, outside,
+                    rows:[...document.querySelectorAll(".grid > *, .machine-group > *, .analytics-row > *")]
+                        .map(el=>({name:el.id||el.className,height:Math.round(el.getBoundingClientRect().height)}))};
             }""")
             assert layout["scroll"] <= layout["height"] + 1, (width,height,layout)
             assert layout["scrollWidth"] <= layout["width"] + 1, (width,height,layout)
