@@ -500,6 +500,8 @@ button.danger.armed:hover:not(:disabled) {
 }
 #camera-state { color: var(--muted); font-size: 12px; }
 #connection { display: inline-flex; align-items: center; gap: 8px; }
+#connection[data-tone="warn"] { color:var(--warn); }
+#connection[data-tone="warn"]::before { opacity:.45; }
 #connection::before {
   content: "";
   width: 16px;
@@ -2079,7 +2081,7 @@ body .history-filters input:focus,body .history-filters select:focus { outline:2
     <div id="banner" class="banner"><span id="banner-text"></span><button class="banner-close" onclick="showBanner('')" title="Dismiss">&times;</button></div>
 
     <div class="dashboard-tools">
-      <div><b id="connection">Telemetry idle</b><span id="connection-note"></span>
+      <div><b id="connection" role="status">Telemetry idle</b><span id="connection-note"></span>
         <span class="diagnostics" hidden><button type="button" aria-label="MQTT" aria-describedby="mqtt-detail">i</button><span id="mqtt-detail" role="tooltip"></span></span></div>
       <button id="files-button" class="btn-inline" onclick="openHistoryModal('files')" disabled><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M7 18h11a4 4 0 0 0 0-8h-1a6 6 0 0 0-11.6 1A3.5 3.5 0 0 0 7 18Z"/></svg>Cloud files</button>
       <button id="history-button" class="btn-inline" onclick="openHistoryModal()" disabled><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M3 11a9 9 0 1 1 2.7 6.4M3 4v7h7M12 7v5l3 2"/></svg>Print history</button>
@@ -2666,6 +2668,8 @@ const ru = {
   "Broker rejected sign-in":"брокер отклонил авторизацию",
   "Cannot load certificate files":"не удалось загрузить сертификаты",
   "Server certificate verification failed":"сертификат сервера не прошёл проверку",
+  "Cloud reconnecting":"Восстановление связи с облаком",
+  "Cloud status unavailable":"Статус из облака недоступен",
   "No fresh data":"Данные устарели","Checking status":"Получение статуса","TLS unavailable":"Ошибка TLS",
   "Connected, awaiting data":"Подключено, ожидание данных","Reconnecting":"Повтор подключения","Disabled":"Отключено"
 };
@@ -2718,7 +2722,7 @@ const DRY_PRESETS = [
   { name: "PC", temp: 55, hours: 12 },
 ];
 const app = {
-  auth: false, refreshRetry: false, email: "", printers: [], selected: 0, cancelArmed: false, cancelTimer: null, bannerTimer: null, deviceSlide: 0,
+  auth: false, refreshRetry: false, refreshRetryAt: 0, pollRetryAt: 0, email: "", printers: [], selected: 0, cancelArmed: false, cancelTimer: null, bannerTimer: null, deviceSlide: 0,
   matTab: "ace1", editSlot: 0, draftType: "PETG", draftColor: "#28302A",
   externalSpool: { type: "Empty", color: "" },
   slots: [],
@@ -3663,7 +3667,7 @@ function closeControlModal() { q("control-modal").classList.remove("open"); }
 
 function setText(id, value) {
   const el = q(id);
-  if (el) el.textContent = value;
+  if (el && el.textContent !== String(value)) el.textContent = value;
 }
 
 function showTarget(key, value) {
@@ -4142,30 +4146,54 @@ function plotTemperatures() {
 }
 
 
+function retryNote(deadline) {
+  const seconds = Math.max(0, Math.ceil((deadline-Date.now())/1000));
+  return seconds ? (russian ? "Повтор через " + seconds + " с" : "Retry in " + seconds + " s")
+    : (russian ? "Повторное подключение…" : "Retrying…");
+}
 function showTransport(){
-  const age = Date.now() - app.lastAt;
-  const stale = age >= 20000;
-  const name = !app.lastAt ? "Checking status" : stale ? "No fresh data" : app.live ? "MQTT live" : "Cloud · HTTPS";
+  const age = Math.max(0, Date.now() - (app.lastAt || 0));
+  const stale = !app.lastAt || age >= 20000;
   const printer = app.printers.find(p=>Number(p.id)===app.selected);
   const detail = q("mqtt-detail");
-  detail.parentElement.hidden = !printer?.online || (app.live && !stale);
-  if(!printer || !printer.online){
-    q("connection").textContent=t(printer?"Printer is offline":"No printer selected");
-    q("connection-note").textContent="";
-    return;
-  }
-  q("connection").textContent = t(name);
+  const connection = q("connection");
+  const recovering = app.auth && app.refreshRetry;
+  const pollRetry = app.auth && app.pollRetryAt > 0;
+  const freshMqtt = !!(printer?.online && app.live && !stale);
+  const warning = recovering || pollRetry || (!!printer?.online && stale);
+  connection.dataset.tone = warning ? "warn" : "";
+  let name;
+  if (!freshMqtt && recovering) name = "Cloud reconnecting";
+  else if (!freshMqtt && pollRetry) name = "Cloud status unavailable";
+  else if (!printer || !printer.online) name = printer ? "Printer is offline" : "No printer selected";
+  else name = !app.lastAt ? "Checking status" : stale ? "No fresh data" : app.live ? "MQTT live" : "Cloud · HTTPS";
+  setText("connection", t(name));
   const reason = {
     handshake:"TLS handshake failed",handshake_no_cert:"TLS handshake failed. No client certificate configured",
     auth:"Broker rejected sign-in",no_cert:"Client certificate required",cert_load:"Cannot load certificate files",
     verify:"Server certificate verification failed",tls:"TLS unavailable",retry:"Reconnecting",
     subscribed:"Connected, awaiting data",off:"Disabled"
   };
-  q("connection-note").textContent = app.live && !stale
-    ? (russian ? "Сверка с облаком раз в минуту" : "Cloud sync every minute")
-    : (russian ? "Опрос каждые 5 с" : "Polling every 5 s");
+  const notes = [];
+  if (recovering || pollRetry) {
+    if (freshMqtt) notes.push(t("Cloud status unavailable"));
+    notes.push(retryNote(recovering ? app.refreshRetryAt : app.pollRetryAt));
+  } else if (printer?.online) {
+    notes.push(freshMqtt
+      ? (russian ? "Сверка с облаком раз в минуту" : "Cloud sync every minute")
+      : (russian ? "Опрос каждые 5 с" : "Polling every 5 s"));
+  }
+  if (app.lastAt && printer?.online) {
+    const seconds = Math.floor(age/1000);
+    const value = seconds >= 60
+      ? Math.floor(seconds/60) + (russian ? " мин" : " min")
+      : seconds + (russian ? " с" : " s");
+    notes.push(russian ? "Данные: " + value + " назад" : "Data: " + value + " ago");
+  }
+  setText("connection-note", notes.join(" · "));
+  detail.parentElement.hidden = !printer?.online || (freshMqtt && !warning);
   detail.textContent = "MQTT: " + t(reason[app.transport] || "Connecting");
-  if (stale) {
+  if (printer?.online && stale) {
     q("mqtt-label").textContent = q("info-telemetry").textContent = t(name);
     q("mqtt-dot").className = "dot warn";
   }
@@ -4177,6 +4205,7 @@ function resetDevice() {
   samples.length=0;
   app.motion=false;
   app.lastAt=0;
+  app.pollRetryAt=0;
   app.live=false;
   app.transport="off";
   app.lightOn=false;
@@ -4284,13 +4313,21 @@ orca.onMessage(d => {
   if (d.camera_answer) finishCamera(d.camera_answer);
   if (d.auth === false || (d.email !== undefined && app.email !== (d.email || ""))) closeHistoryModal();
   if (d.auth !== undefined) app.auth = !!d.auth;
-  if (typeof d.refresh_retry === "boolean") app.refreshRetry = d.refresh_retry;
-  if (!app.auth) app.refreshRetry = false;
+  if (typeof d.refresh_retry === "boolean") {
+    app.refreshRetry = d.refresh_retry;
+    app.refreshRetryAt = d.refresh_retry ? Date.now() + (Number(d.retry_after_s)||0)*1000 : 0;
+  }
+  if (!app.auth) {
+    app.refreshRetry = false;
+    app.refreshRetryAt = app.pollRetryAt = 0;
+  }
   if (d.email !== undefined) app.email = d.email || "";
   const changed = d.selected !== undefined && Number(d.selected) !== app.selected;
   if (d.selected !== undefined) app.selected = Number(d.selected) || 0;
   if (d.printers !== undefined) app.printers = Array.isArray(d.printers) ? d.printers : [];
   if (changed || d.auth === false) { stopCamera(); resetDevice(); }
+  if (app.auth && Number.isFinite(d.poll_retry_after_s))
+    app.pollRetryAt = d.poll_retry_after_s > 0 ? Date.now() + d.poll_retry_after_s*1000 : 0;
   const chosen = app.printers.find(p => Number(p.id) === Number(app.selected));
   if (chosen && d.online != null) chosen.online = d.online;
   if (chosen && d.has_ace != null) chosen.has_ace = d.has_ace;
@@ -4321,6 +4358,7 @@ orca.onMessage(d => {
     q("mqtt-label").textContent = "MQTT connecting";
     q("info-telemetry").textContent = "Connecting";
   }
+  showTransport();
   if (russian) translateLabels();
   if (d.message !== undefined) {
     showBanner(t(d.message), d.error ? "error" : "ok");
@@ -4415,9 +4453,9 @@ setInterval(() => {
   if (app.auth && app.selected) {
     pruneTemperatures(Date.now());
     scheduleTemperaturePlot();
-    showTransport();
     updateMotion();
   }
+  if (app.auth) showTransport();
   requestBackgroundStatus();
 }, 5000);
 </script>

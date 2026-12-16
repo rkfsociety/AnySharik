@@ -133,7 +133,29 @@ def main():
             return canvas.width === width && canvas.height === height;
         }""")
         assert page.evaluate("""() => {
-            window.demoReceive({auth:true, selected:0, printers:[], refresh_retry:true});
+            window.demoReceive({auth:true, selected:1,
+                printers:[{id:1,name:"Demo",online:true}], refresh_retry:false});
+            app.lastAt = Date.now()-25000;
+            app.live = false;
+            window.demoReceive({device_id:1, poll_retry_after_s:10, error:true});
+            return q("connection").textContent === "Cloud status unavailable" &&
+                q("connection-note").textContent.includes("Retry in 10 s") &&
+                q("connection-note").textContent.includes("25 s ago");
+        }"""), "A failed poll shows retry delay and stale data age"
+        page.evaluate("data => window.demoReceive(data)", {
+            "device_id": 1, "mqtt": True, "status": DEMO["status"]
+        })
+        assert page.locator("#connection").inner_text() == "MQTT live"
+        assert "Retry in 10 s" in page.locator("#connection-note").inner_text()
+        page.evaluate("data => window.demoReceive(data)", {
+            "device_id": 1, "mqtt": False, "poll_retry_after_s": 0, "status": DEMO["status"]
+        })
+        assert page.locator("#connection").inner_text() == "Cloud · HTTPS"
+        assert "Retry" not in page.locator("#connection-note").inner_text()
+        assert page.evaluate("""() => {
+            window.demoReceive({auth:true, selected:0, printers:[], refresh_retry:true, retry_after_s:20});
+            if (q("connection").textContent !== "Cloud reconnecting" ||
+                !q("connection-note").textContent.includes("Retry in 20 s")) return false;
             window.demoMessages = [];
             requestBackgroundStatus();
             return demoMessages.length === 1 &&

@@ -489,12 +489,14 @@ class PluginTests(unittest.TestCase):
             self.assertEqual(self.state["token"], "test")
             self.assertTrue(self.page.post_message.call_args.args[0]["refresh_retry"])
             self.assertEqual(agent._refresh_retry_at, 105)
+            self.assertEqual(self.page.post_message.call_args.args[0]["retry_after_s"], 5)
             clock.return_value = 104
             agent.refresh_page(self.page, automatic=True)
             self.api.profile.assert_called_once()
             clock.return_value = 105
             agent.refresh_page(self.page, automatic=True)
             self.assertEqual(agent._refresh_retry_at, 115)
+            self.assertEqual(self.page.post_message.call_args.args[0]["retry_after_s"], 10)
             self.assertNotIn("message", self.page.post_message.call_args.args[0])
             self.api.profile.side_effect = None
             self.api.printers.return_value = [{"id": 1}]
@@ -539,18 +541,22 @@ class PluginTests(unittest.TestCase):
         with patch.object(p.time, "monotonic", return_value=100) as clock:
             agent.poll_status_for_page(self.page, periodic=True)
             self.assertEqual(agent._poll_retry_at, 105)
+            self.assertEqual(self.page.post_message.call_args.args[0]["poll_retry_after_s"], 5)
             clock.return_value = 101
             agent.poll_status_for_page(self.page, periodic=True)
             self.api.status.assert_called_once()
             clock.return_value = 105
             agent.poll_status_for_page(self.page, periodic=True)
             self.assertEqual(agent._poll_retry_at, 115)
+            self.assertEqual(self.page.post_message.call_args.args[0]["poll_retry_after_s"], 10)
+            self.assertNotIn("message", self.page.post_message.call_args.args[0])
             self.assertEqual(self.api.status.call_count, 2)
             self.api.status.side_effect = None
             self.api.status.return_value = {"device_status": 1}
             agent.poll_status_for_page(self.page)
             self.assertEqual(agent._poll_failures, 0)
             self.assertEqual(agent._poll_retry_at, 0)
+            self.assertEqual(self.page.post_message.call_args.args[0]["poll_retry_after_s"], 0)
 
     def test_periodic_poll_does_not_duplicate_inflight_request(self):
         agent = self.agent

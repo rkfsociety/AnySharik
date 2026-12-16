@@ -7,7 +7,7 @@
 # name = "AnySharik"
 # description = "Anycubic Cloud printer control, printing and telemetry. Full access in plugin Permissions recommended for stable operation."
 # author = "AnySharik"
-# version = "0.3.81"
+# version = "0.3.82"
 # ///
 from __future__ import annotations
 
@@ -920,11 +920,11 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
                     self._handle_failure(page, token, exc)
                     return
                 self._refresh_failures = min(self._refresh_failures + 1, 5)
-                self._refresh_retry_at = time.monotonic() + min(
-                    60, 5 * 2 ** (self._refresh_failures - 1))
+                delay = min(60, 5 * 2 ** (self._refresh_failures - 1))
+                self._refresh_retry_at = time.monotonic() + delay
                 # Keep the authenticated session on transient network failures.
                 # A page with no selected device must still be able to recover.
-                message = {"auth": True, "refresh_retry": True, "error": True}
+                message = {"auth": True, "refresh_retry": True, "retry_after_s": delay, "error": True}
                 if not automatic:
                     message["message"] = "Cloud connection unavailable. Retrying automatically."
                 self._post(page, message)
@@ -1385,6 +1385,7 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
     def _transport(self, raw):
         live = self._last_mqtt is not None and time.monotonic() - self._last_mqtt < 15
         return {"mqtt": live, "mqtt_state": self.mqtt.state if self.mqtt else "off",
+                "poll_retry_after_s": 0,
                 "has_ace": bool(raw["multi_color_box"]) if "multi_color_box" in raw else None,
                 "motion": can_move(raw), "online": str(raw.get("device_status")) == "1"
                 if raw.get("device_status") is not None else None}
@@ -1478,10 +1479,18 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
             with self._lock:
                 if not current():
                     return
-                if not isinstance(exc, AuthError):
+                if isinstance(exc, AuthError):
+                    self._handle_failure(page, token, exc)
+                else:
                     self._poll_failures = min(self._poll_failures + 1, 5)
-                    self._poll_retry_at = time.monotonic() + min(60, 5 * 2 ** (self._poll_failures - 1))
-                self._handle_failure(page, token, exc)
+                    delay = min(60, 5 * 2 ** (self._poll_failures - 1))
+                    self._poll_retry_at = time.monotonic() + delay
+                    message = {"auth": True, "error": True, "device_id": pid,
+                               "poll_retry_after_s": delay}
+                    # Keep diagnostics visible without a new banner on every retry.
+                    if self._poll_failures == 1 or not periodic:
+                        message["message"] = str(exc)
+                    self._post(page, message)
         finally:
             with self._lock:
                 if self._status_poll is marker:
