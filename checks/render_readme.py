@@ -211,6 +211,19 @@ def main():
             window.demoReceive({device_id:1,mqtt:false,status});
             return q("fan-aux").textContent==="—" && app.targets.fan_aux===undefined;
         }"""), "Expired and missing fan readings must not remain in UI or settings"
+        assert page.evaluate("""() => {
+            window.demoMessages=[];
+            openAccountModal();
+            requestDiagnostics();
+            const req=demoMessages[0].request_id;
+            window.demoReceive({diagnostics_request:req-1,diagnostics_report:"stale"});
+            if(!q("diagnostics-copy").disabled) return false;
+            window.demoReceive({diagnostics_request:req,diagnostics_report:"AnySharik report"});
+            if(q("diagnostics-report").value!=="AnySharik report" || q("diagnostics-copy").disabled) return false;
+            closeAccountModal();
+            window.demoReceive({diagnostics_request:req,diagnostics_report:"late"});
+            return q("diagnostics-report").value==="" && q("diagnostics-copy").disabled;
+        }"""), "Diagnostics report is local to the current account dialog request"
         if errors:
             raise RuntimeError("; ".join(errors))
         browser.close()

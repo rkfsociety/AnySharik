@@ -639,6 +639,31 @@ class PluginTests(unittest.TestCase):
             self.assertEqual(agent._poll_retry_at, 0)
             self.assertEqual(self.page.post_message.call_args.args[0]["poll_retry_after_s"], 0)
 
+    def test_diagnostics_report_is_local_and_excludes_private_data(self):
+        agent = self.agent
+        self.state["token"] = "PRIVATE_TOKEN"
+        self.state["email"] = "private@example.invalid"
+        agent.printers = [{"id": 1, "name": "PRIVATE_PRINTER", "cn": "PRIVATE_SERIAL"}]
+        agent.mqtt = Mock(state="subscribed")
+        agent._last_mqtt = 95
+        agent._last_http = 90
+        agent._status_cache[1] = (90, {"device_status": 1, "parameter": {"fan_speed_pct": 0},
+                                     "project": {"name": "PRIVATE_FILE"}})
+        agent._host_events = {"project": ("ProjectOpened", "PRIVATE_PATH")}
+        agent._refresh_retry_at = 110
+        with patch.object(p.time, "monotonic", return_value=100):
+            report = agent.diagnostics_report()
+        self.assertIn("Last MQTT telemetry: 5 s", report)
+        self.assertIn("Last HTTP status: 10 s", report)
+        self.assertIn("Model fan: 0% (10 s old)", report)
+        self.assertIn("Discovery retry: 10 s", report)
+        for secret in ("PRIVATE_TOKEN", "private@example.invalid", "PRIVATE_PRINTER",
+                       "PRIVATE_SERIAL", "PRIVATE_FILE", "PRIVATE_PATH"):
+            self.assertNotIn(secret, report)
+        self.api.status.assert_not_called()
+        self.api.printers.assert_not_called()
+        self.api.profile.assert_not_called()
+
     def test_fan_age_tracks_measurement_not_unrelated_mqtt_packet(self):
         agent = self.agent
         agent.mqtt = Mock()

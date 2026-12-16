@@ -2533,6 +2533,15 @@ body .history-filters input:focus,body .history-filters select:focus { outline:2
       <strong>Permissions</strong>
       <p>For stable operation, enable Full access in Plugins → AnySharik → Permissions if you trust this plugin. This bypasses some OrcaSlicer permission checks.</p>
     </div>
+    <details class="permission-note" id="support-diagnostics">
+      <summary>Connection diagnostics</summary>
+      <p>Local report without account or printer identifiers.</p>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin:8px 0">
+        <button type="button" onclick="requestDiagnostics()">Refresh report</button>
+        <button type="button" id="diagnostics-copy" onclick="copyDiagnostics()" disabled>Copy report</button>
+      </div>
+      <textarea id="diagnostics-report" aria-label="Connection diagnostics" readonly rows="6" style="width:100%;box-sizing:border-box;resize:vertical;font:12px monospace"></textarea>
+    </details>
     <div class="modal-actions">
       <button class="danger" onclick="logoutAccount()">Disconnect</button>
       <div class="modal-right">
@@ -2546,6 +2555,11 @@ body .history-filters input:focus,body .history-filters select:focus { outline:2
 <script>
 const q = id => document.getElementById(id);
 const ru = {
+  "Connection diagnostics":"Диагностика соединения",
+  "Local report without account or printer identifiers.":"Локальный отчёт без идентификаторов аккаунта и принтера.",
+  "Refresh report":"Обновить отчёт","Copy report":"Копировать отчёт",
+  "Report copied":"Отчёт скопирован","Select and copy the report":"Выделите и скопируйте отчёт",
+  "Loading diagnostics…":"Получение диагностики…",
   "Share snapshots with Orca":"Снимки в OrcaSlicer","Stop sharing snapshots":"Остановить передачу снимков",
   "Local snapshots enabled":"Локальные снимки включены",
   "Native snapshots unavailable in this OrcaSlicer version":"Штатные снимки недоступны в этой версии OrcaSlicer",
@@ -3263,13 +3277,38 @@ function selectPrinter(id) {
   orca.postMessage({ action: "select", id: app.selected });
 }
 
+let diagnosticsRequest = 0;
+function clearDiagnostics() {
+  diagnosticsRequest++;
+  q("diagnostics-report").value="";
+  q("diagnostics-copy").disabled=true;
+  q("support-diagnostics").open=false;
+}
+function requestDiagnostics() {
+  q("diagnostics-report").value=t("Loading diagnostics…");
+  q("diagnostics-copy").disabled=true;
+  orca.postMessage({action:"diagnostics",request_id:++diagnosticsRequest});
+}
+async function copyDiagnostics() {
+  const report=q("diagnostics-report");
+  if(q("diagnostics-copy").disabled)return;
+  try {
+    await navigator.clipboard.writeText(report.value);
+    showBanner(t("Report copied"),"ok");
+  } catch (_) {
+    report.focus();report.select();
+    showBanner(t("Select and copy the report"),"");
+  }
+}
 function openAccountModal() {
+  clearDiagnostics();
   q("account-profile-status").textContent = t(app.auth ? "Connected" : "Not connected");
   q("account-profile-email").textContent = app.auth ? app.email || "Anycubic Cloud" : "Anycubic Cloud";
   q("account-modal").classList.add("open");
 }
 
 function closeAccountModal() {
+  clearDiagnostics();
   q("account-modal").classList.remove("open");
 }
 
@@ -4293,6 +4332,15 @@ function resetDevice() {
 
 orca.onMessage(d => {
   if (!d || typeof d !== "object") return;
+  if (d.diagnostics_request !== undefined) {
+    if (d.diagnostics_request === diagnosticsRequest &&
+        q("account-modal").classList.contains("open") &&
+        typeof d.diagnostics_report === "string") {
+      q("diagnostics-report").value=d.diagnostics_report;
+      q("diagnostics-copy").disabled=false;
+    }
+    return;
+  }
   if (d.device_id && Number(d.device_id) !== Number(app.selected)) return;
   if (typeof d.light_report === "boolean") {
     app.lightOn = d.light_report;

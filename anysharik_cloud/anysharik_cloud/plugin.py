@@ -7,7 +7,7 @@
 # name = "AnySharik"
 # description = "Anycubic Cloud printer control, printing and telemetry. Full access in plugin Permissions recommended for stable operation."
 # author = "AnySharik"
-# version = "0.3.88"
+# version = "0.3.89"
 # ///
 from __future__ import annotations
 
@@ -246,6 +246,12 @@ class CloudPage(orca.pages.PagesPluginCapabilityBase):
         agent = _agent
         if agent is None:
             return
+        if action == "diagnostics":
+            request_id = data.get("request_id")
+            if type(request_id) is int and 0 <= request_id <= 2147483647:
+                agent._post(self, {"diagnostics_request": request_id,
+                                   "diagnostics_report": agent.diagnostics_report()})
+            return
         if action == "camera_native_frame":
             agent.native_camera_frame(self, data)
             return
@@ -481,7 +487,50 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
         return "AnySharik printer agent"
 
     def get_agent_info(self):
-        return orca.printer_agent.AgentInfo(AGENT_ID, "AnySharik", "0.3.88", "Anycubic Cloud")
+        return orca.printer_agent.AgentInfo(AGENT_ID, "AnySharik", "0.3.89", "Anycubic Cloud")
+
+    def diagnostics_report(self):
+        """Local, allowlisted support snapshot. No network calls or identifiers."""
+        with self._lock:
+            now = time.monotonic()
+            def age(stamp):
+                return "-" if stamp is None else str(max(0, int(now - stamp))) + " s"
+            def delay(deadline):
+                return str(max(0, math.ceil(deadline - now))) + " s"
+            mqtt = self.mqtt.state if self.mqtt else "off"
+            if mqtt not in ("off", "connecting", "auth", "cert_load", "subscribed",
+                            "verify", "no_cert", "handshake", "handshake_no_cert", "tls", "retry"):
+                mqtt = "unknown"
+            cached = self._status_cache.get(self.selected)
+            status = _normalize_status(cached[1]) if cached else {}
+            self._annotate_fan_age(status)
+            lines = [
+                "AnySharik 0.3.89",
+                "Cloud session: " + ("yes" if load_state().get("token") else "no"),
+                "Printer selected: " + ("yes" if self.selected else "no"),
+                "Printer count: " + str(len(self.printers)),
+                "MQTT: " + mqtt,
+                "Last MQTT telemetry: " + age(self._last_mqtt),
+                "Last HTTP status: " + age(self._last_http),
+                "Discovery failures: " + str(self._refresh_failures),
+                "Discovery retry: " + delay(self._refresh_retry_at),
+                "Status failures: " + str(self._poll_failures),
+                "Status retry: " + delay(self._poll_retry_at),
+                "Status request in flight: " + ("yes" if self._status_poll is not None else "no"),
+                "Camera session: " + ("active" if self._camera_binding else "opening" if self._camera_offer_ticket else "off"),
+                "Local snapshots: " + ("yes" if self._native_camera is not None else "no"),
+                "Light confirmed: " + ("on" if self._reported_light is True else "off" if self._reported_light is False else "unknown"),
+            ]
+            for key, label in (("fan_model", "Model fan"), ("fan_aux", "Aux fan"),
+                               ("fan_exhaust", "Exhaust fan")):
+                value = status.get(key)
+                stamp_age = status["fan_age_s"].get(key)
+                lines.append(label + ": " + (f"{value}% ({int(stamp_age)} s old)"
+                             if value is not None and stamp_age is not None else "unknown"))
+            # Event names are assigned by the fixed host-event mapping; never
+            # export arbitrary event codes, payloads, paths or exception text.
+            lines.append("Host event groups observed: " + str(len(self._host_events)))
+            return "\n".join(lines)
 
     def _post(self, page, payload):
         if not self._closed.is_set() and page is not None:
@@ -2063,14 +2112,7 @@ if _ScriptBase is not None and hasattr(orca, "ExecutionResult"):
             agent = _agent
             if not agent or agent._closed.is_set():
                 return orca.ExecutionResult.skipped("Agent unavailable / Агент недоступен")
-            with agent._lock:
-                events = dict(agent._host_events)
-                mqtt = agent.mqtt.state if agent.mqtt else "off"
-                pid = agent.selected
-            lines = ["AnySharik 0.3.88", "Cloud session / Сессия: " + ("yes" if load_state().get("token") else "no"),
-                     "MQTT: " + str(mqtt), "Printer / Принтер: " + str(pid or "-")]
-            lines.extend(key + ": " + value[0] + " (" + value[1] + ")" for key, value in sorted(events.items()))
-            return orca.ExecutionResult.success("\n".join(lines))
+            return orca.ExecutionResult.success(agent.diagnostics_report())
 
 if _PipelineBase is not None and hasattr(orca, "ExecutionResult"):
     class NativeExportPassport(_PipelineBase):
