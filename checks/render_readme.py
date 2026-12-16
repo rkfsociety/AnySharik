@@ -289,8 +289,18 @@ def main():
         assert page.locator("#quick-controls").inner_text() == "Настройки управления"
         # Ready state offers existing cloud browsing, never a direct print command.
         page.evaluate("data => window.demoReceive(data)", dict(DEMO,
-            status=dict(DEMO["status"], state="Ready", progress=0, file="")))
+            status=dict(DEMO["status"], state="Ready", progress=0, file="Previous job")))
         assert page.locator("#ready-actions").is_visible()
+        assert page.locator("#job-file").inner_text() == "Нет активной печати"
+        assert page.locator("#motion-note").inner_text() == "Принтер не подтвердил доступность перемещения."
+        assert page.locator("#card-axis .dpad-btn").first.is_disabled()
+        page.evaluate("""() => {
+            app.motion=true;
+            app.motionAt=Date.now()-16000;
+            updateMotion();
+        }""")
+        assert page.locator("#motion-note").inner_text() == "Статус перемещения устарел. Обновите принтер."
+        assert page.locator("#card-axis .dpad-btn").first.is_disabled()
         page.evaluate("""() => {
             window.demoMessages=[];
             q("ready-actions").querySelector("button").click();
@@ -300,6 +310,7 @@ def main():
         page.evaluate("() => closeHistoryModal()")
         page.evaluate("data => window.demoReceive(data)", compact)
         assert not page.locator("#ready-actions").is_visible()
+        assert page.locator("#motion-note").inner_text() == "Перемещение недоступно при активном задании."
         page.evaluate("() => openDeviceDiagnostics()")
         assert page.locator("#support-diagnostics").evaluate("(el) => el.open")
         page.evaluate("() => closeAccountModal()")

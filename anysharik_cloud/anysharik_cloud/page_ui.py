@@ -3004,6 +3004,10 @@ const ru = {
   "Temperature":"Температура","Temperature history":"История температуры","10 min":"10 мин","−10 min":"−10 мин","−5 min":"−5 мин","Now":"Сейчас","1 mm":"1 мм","5 mm":"5 мм","15 mm":"15 мм","50 mm":"50 мм"," mm":" мм",
   "Home axes before moving. Check clearance.":"Сначала припаркуйте оси. Убедитесь, что путь свободен.",
   "Requires a connected, idle Kobra S1.":"Доступно для Kobra S1 в сети вне печати.",
+  "Waiting for motion status.":"Ожидание статуса перемещения.",
+  "Motion status expired. Refresh the printer.":"Статус перемещения устарел. Обновите принтер.",
+  "Printer has not confirmed motion availability.":"Принтер не подтвердил доступность перемещения.",
+  "Motion unavailable during an active job.":"Перемещение недоступно при активном задании.",
   "Check that the printer is idle and the bed is clear. Home the axis before jogging it.":"Убедитесь, что принтер простаивает, а стол свободен. Перед перемещением выполните парковку оси.",
   "Confirm movement":"Подтвердить движение","Motion requested. Check the printer.":"Команда отправлена. Проверьте принтер.",
   "Axis control requires an idle, connected Kobra S1":"Для движения нужен свободный Kobra S1 в сети.",
@@ -3762,7 +3766,17 @@ function updateMotion() {
   q("card-axis").classList.toggle("motion-unavailable",!enabled);
   if (!enabled || (app.repeat && performance.now() >= app.repeat.until)) clearRepeat();
   document.querySelectorAll("#card-axis button").forEach(btn => btn.disabled = !enabled || app.axisPending);
-  q("motion-note").textContent = t(enabled ? "Home axes before moving. Check clearance." : "Requires a connected, idle Kobra S1.");
+  const chosen=app.printers.find(p=>Number(p.id)===Number(app.selected));
+  const idle=["Idle","Ready"].includes(app.lastStatus?.state) && !(Number(app.lastStatus?.progress)>0);
+  let note="Requires a connected, idle Kobra S1.";
+  if(enabled) note="Home axes before moving. Check clearance.";
+  else if(chosen?.online && chosen.model==="Anycubic Kobra S1"){
+    if(!app.lastStatus || app.lastStatus.state==="Checking status") note="Waiting for motion status.";
+    else if(!idle) note="Motion unavailable during an active job.";
+    else if(app.motion && Date.now()-app.motionAt>15000) note="Motion status expired. Refresh the printer.";
+    else note="Printer has not confirmed motion availability.";
+  }
+  q("motion-note").textContent = t(note);
   if (app.repeat) {
     const {axis, distance, until} = app.repeat;
     const seconds = Math.max(0, Math.ceil((until-performance.now())/1000));
@@ -4414,7 +4428,11 @@ function renderStatus(s, isMqtt) {
   q("job-badge").className = "badge " + tone;
   q("job-badge-dot").className = "dot " + (tone === "ok" ? "online" : tone === "danger" ? "offline" : tone);
   q("job-badge-text").textContent = t(isActiveJob ? "Active job" : "Disconnected");
-  q("job-file").textContent = t(isOnline ? (s.file || "No active print") : "Printer is offline");
+  // An idle HTTP snapshot may still contain the last job name.
+  // Never present that filename as the current job when no job is active.
+  q("job-file").textContent = t(isOnline
+    ? (ready ? "No active print" : (s.file || "No active print"))
+    : "Printer is offline");
   const layers = isActiveJob && Number(s.total_layers)>0;
   const remaining = isActiveJob && s.remain_min != null && Number.isFinite(Number(s.remain_min)) && Number(s.remain_min)>0;
   q("job-details").hidden = !isActiveJob;
@@ -4653,6 +4671,7 @@ function resetDevice() {
   app.axisPending = false;
   samples.length=0;
   app.motion=false;
+  app.motionAt=0;
   app.lastAt=0;
   app.pollRetryAt=0;
   app.live=false;
