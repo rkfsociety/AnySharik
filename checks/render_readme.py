@@ -1,0 +1,85 @@
+"""Capture the real plugin WebView with offline, fictional demonstration data."""
+from datetime import datetime, timezone
+from pathlib import Path
+import runpy
+import tempfile
+
+from playwright.sync_api import sync_playwright
+
+
+ROOT = Path(__file__).resolve().parents[1]
+PACKAGE = ROOT / "anysharik_cloud"
+PAGE = runpy.run_path(str(PACKAGE / "anysharik_cloud" / "page_ui.py"))["PAGE"]
+
+DEMO = {
+    "auth": True, "email": "demo@example.invalid", "selected": 1,
+    "printers": [
+        {"id": 1, "name": "Workshop Kobra S1", "model": "Anycubic Kobra S1",
+         "online": True, "has_ace": True, "cn": "DEMO-S1", "firmware": "Demo",
+         "ace_name": "ACE Pro", "ace_firmware": "Demo"},
+        {"id": 2, "name": "Home Kobra S1", "model": "Anycubic Kobra S1",
+         "online": True, "has_ace": True},
+    ],
+    "status": {
+        "state": "Printing", "progress": 64, "file": "Phone holder",
+        "curr_layer": 96, "total_layers": 150, "remain_min": 42,
+        "nozzle": 235, "nozzle_target": 235, "bed": 75, "bed_target": 75,
+        "chamber_target": 35, "fan_model": 80, "fan_aux": 35, "fan_exhaust": 40,
+        "light_on": True, "speed_mode": 1,
+        "slots": [
+            {"type": "PETG", "color": "#2b9c91"},
+            {"type": "PETG", "color": "#e8e8e8"},
+            {"type": "ABS", "color": "#404653"},
+            {"type": "Empty", "color": ""},
+        ],
+        "drying": {"on": False, "cur": 28, "target": 55, "hours": 8, "preset": "PETG"},
+    },
+    "mqtt": True, "mqtt_state": "subscribed", "motion": False,
+}
+
+
+def main():
+    with tempfile.TemporaryDirectory() as tmp, sync_playwright() as pw:
+        source = Path(tmp) / "preview.html"
+        source.write_text(PAGE, encoding="utf-8")
+        browser = pw.chromium.launch()
+        context = browser.new_context(
+            viewport={"width": 1600, "height": 1100}, device_scale_factor=1,
+            color_scheme="dark", locale="en-US", timezone_id="UTC",
+        )
+        # No real cloud, printer, credentials or bridge calls are used.
+        context.route("https://**/*", lambda route: route.abort())
+        context.route("http://**/*", lambda route: route.abort())
+        page = context.new_page()
+        errors = []
+        page.on("pageerror", lambda exc: errors.append(str(exc)))
+        page.add_init_script("""
+            window.orca = {
+                onMessage: callback => { window.demoReceive = callback; },
+                postMessage: () => {}
+            };
+        """)
+        page.clock.set_fixed_time(datetime(2026, 12, 16, 8, 36, tzinfo=timezone.utc))
+        page.goto(source.as_uri(), wait_until="load")
+        page.evaluate("data => window.demoReceive(data)", DEMO)
+        page.evaluate("""() => {
+            samples.length = 0;
+            for (let i = 0; i <= 60; i++) {
+                samples.push({at: Date.now() - (60-i)*10000,
+                    nozzle: 235 + Math.sin(i*1.1)*1.6,
+                    bed: 75 + Math.sin(i*.5)*.8});
+            }
+            plotTemperatures();
+        }""")
+        page.locator("#auth-gate").wait_for(state="hidden")
+        assert page.locator("#progress-text").inner_text() == "64%"
+        assert page.locator("#job-file").inner_text() == "Phone holder"
+        page.evaluate("document.fonts.ready")
+        if errors:
+            raise RuntimeError("; ".join(errors))
+        page.screenshot(path=str(PACKAGE / "panel.png"), animations="disabled")
+        browser.close()
+
+
+if __name__ == "__main__":
+    main()

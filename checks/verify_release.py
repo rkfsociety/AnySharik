@@ -18,6 +18,12 @@ DESCRIPTION = PROJECT / "README.md"
 
 def check_description():
     text = DESCRIPTION.read_text(encoding="utf-8")
+    root = Path("README.md").read_text(encoding="utf-8")
+    image = "https://raw.githubusercontent.com/rkfsociety/AnySharik/main/anysharik_cloud/panel.png"
+    if root.replace("](anysharik_cloud/panel.png)", "](" + image + ")") != text:
+        raise ValueError("GitHub README and OrcaCloud description are out of sync")
+    if not (PROJECT / "panel.png").is_file():
+        raise ValueError("Missing README preview")
     if not 100 <= len(text.strip()) <= len(text) <= 10_000:
         raise ValueError("Public plugin descriptions require 100 to 10000 characters")
     for image in re.findall(r"!\[[^]]*\]\(([^)]+)\)", text):
