@@ -322,6 +322,24 @@ class PluginTests(unittest.TestCase):
         sessions.close.assert_called_once_with("active")
         self.assertIsNone(agent._camera_binding)
 
+    def test_mqtt_nested_print_settings_and_explicit_zero(self):
+        agent = self.agent
+        agent.mqtt = Mock()
+        agent._page = self.page
+        agent._mqtt_state(agent.mqtt, 1, {"state": "done", "data": {
+            "settings": {"fan_speed_pct": 70, "aux_fan_speed_pct": 45,
+                         "box_fan_level": 30, "target_nozzle_temp": 240},
+            "fan_speed_pct": 0}})
+        status = self.page.post_message.call_args.args[0]["status"]
+        self.assertEqual(status["fan_model"], 0)
+        self.assertEqual(status["fan_aux"], 45)
+        self.assertEqual(status["fan_exhaust"], 30)
+        self.assertEqual(status["nozzle_target"], 240)
+        self.page.post_message.reset_mock()
+        agent._mqtt_state(agent.mqtt, 1, {"state": "pending", "data": {
+            "settings": {"fan_speed_pct": 100}}})
+        self.page.post_message.assert_not_called()
+
     def test_kobra_s1_light_command_and_mqtt_confirmation(self):
         agent = self.agent
         agent.printers = [{"id": 1, "model": "Anycubic Kobra S1"}]

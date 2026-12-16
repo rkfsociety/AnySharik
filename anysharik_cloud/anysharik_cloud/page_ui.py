@@ -2730,7 +2730,7 @@ const app = {
   externalSpool: { type: "Empty", color: "" },
   slots: [],
   drying: { on: false, cur: null, target: 55, hours: 8, preset: "PETG" },
-  targets: { nozzle: 0, bed: 0, chamber: 0, fan_model: 0, fan_aux: 0, fan_exhaust: 0 },
+  targets: {}, controlDraft: null,
   lastStatus: null,
   historyMode: "history",
   fileDelete: {index:null, pending:false, notice:""},
@@ -3671,22 +3671,32 @@ function saveDryingSettings() {
   });
 }
 
+const controlFields = {
+  nozzle:{id:"cm-nozzle",api:"target_nozzle_temp"},
+  bed:{id:"cm-bed",api:"target_hotbed_temp"},
+  fan_model:{id:"cm-fan-model",api:"fan_speed_pct"},
+  fan_aux:{id:"cm-fan-aux",api:"aux_fan_speed_pct"},
+  fan_exhaust:{id:"cm-fan-exhaust",api:"box_fan_level"}
+};
 function openControlModal() {
   const chosen = app.printers.find(p => Number(p.id) === Number(app.selected));
   if (!chosen || !chosen.online) return;
   const s = app.lastStatus || {};
-  q("cm-nozzle").value = app.targets.nozzle;
-  q("cm-bed").value = app.targets.bed;
-  q("cm-chamber").value = app.targets.chamber;
-  q("cm-fan-model").value = app.targets.fan_model;
-  q("cm-fan-aux").value = app.targets.fan_aux;
-  q("cm-fan-exhaust").value = app.targets.fan_exhaust;
+  app.controlDraft = {device:app.selected, values:{}};
+  for (const [key, field] of Object.entries(controlFields)) {
+    const input = q(field.id);
+    input.value = app.targets[key] ?? "";
+    app.controlDraft.values[key] = input.value;
+  }
+  q("cm-chamber").value = app.targets.chamber ?? "";
+  q("cm-chamber").disabled = true;
+  q("cm-chamber").title = t("Chamber target is not supported by Cloud API.");
   q("cm-nozzle-hint").textContent = (s.nozzle != null ? "Now " + s.nozzle + "°C / " : "") + "Max 320°C";
   q("cm-bed-hint").textContent = (s.bed != null ? "Now " + s.bed + "°C / " : "") + "Max 120°C";
   q("control-modal").classList.add("open");
 }
 
-function closeControlModal() { q("control-modal").classList.remove("open"); }
+function closeControlModal() { app.controlDraft=null; q("control-modal").classList.remove("open"); }
 
 function setText(id, value) {
   const el = q(id);
@@ -3711,24 +3721,25 @@ function applyTargetValue(key, val) {
 }
 
 function saveControlModal() {
-  const nozzle = applyTargetValue("nozzle", q("cm-nozzle").value);
-  const bed = applyTargetValue("bed", q("cm-bed").value);
-  applyTargetValue("chamber", q("cm-chamber").value);
-  const fanModel = applyTargetValue("fan_model", q("cm-fan-model").value);
-  const fanAux = applyTargetValue("fan_aux", q("cm-fan-aux").value);
-  const fanExhaust = applyTargetValue("fan_exhaust", q("cm-fan-exhaust").value);
+  const draft = app.controlDraft;
+  const chosen = app.printers.find(p => Number(p.id) === Number(app.selected));
+  if (!draft || draft.device !== app.selected || !chosen?.online) {
+    closeControlModal();
+    return;
+  }
+  const settings = {};
+  for (const [key, field] of Object.entries(controlFields)) {
+    const input = q(field.id);
+    if (input.value.trim() === "" || input.value === draft.values[key]) continue;
+    if (!input.checkValidity() || !Number.isFinite(input.valueAsNumber)) {
+      input.reportValidity();
+      return;
+    }
+    settings[field.api] = Math.round(input.valueAsNumber);
+  }
   closeControlModal();
-  orca.postMessage({
-    device_id: app.selected,
-    action: "set_print_settings",
-    settings: {
-      target_nozzle_temp: nozzle,
-      target_hotbed_temp: bed,
-      fan_speed_pct: fanModel,
-      aux_fan_speed_pct: fanAux,
-      box_fan_level: fanExhaust,
-    },
-  });
+  if (Object.keys(settings).length)
+    orca.postMessage({device_id:app.selected, action:"set_print_settings", settings});
 }
 
 function editInlineControl(ev, key) {
@@ -3742,7 +3753,9 @@ function editInlineControl(ev, key) {
   const input = document.createElement("input");
   input.type = "number";
   input.className = "inline-num-input";
-  input.value = String(app.targets[key] || 0);
+  input.value = app.targets[key] == null ? "" : String(app.targets[key]);
+  const editingDevice = app.selected;
+  const initialValue = input.value;
   const suffix = document.createElement("span");
   suffix.className = "metric-sub";
   suffix.textContent = unit;
@@ -3759,7 +3772,8 @@ function editInlineControl(ev, key) {
     app.editingInline = false;
     const nextVal = input.value;
     host.innerHTML = prevHtml;
-    if (save) {
+    if (save && editingDevice === app.selected && nextVal.trim() !== "" &&
+        nextVal !== initialValue && Number.isFinite(Number(nextVal))) {
       const n = applyTargetValue(key, nextVal);
       const apiKeyMap = {
         nozzle: "target_nozzle_temp",
@@ -4230,6 +4244,7 @@ function resetDevice() {
   app.lightOn=null;
   app.speedMode=null;
   app.targets={};
+  app.controlDraft=null;
   app.slots=[];
   app.externalSpool={type:"Empty",color:""};
   app.drying={on:false,cur:null,target:55,hours:8,preset:"PETG"};

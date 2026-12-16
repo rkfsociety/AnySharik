@@ -7,7 +7,7 @@
 # name = "AnySharik"
 # description = "Anycubic Cloud printer control, printing and telemetry. Full access in plugin Permissions recommended for stable operation."
 # author = "AnySharik"
-# version = "0.3.85"
+# version = "0.3.86"
 # ///
 from __future__ import annotations
 
@@ -480,7 +480,7 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
         return "AnySharik printer agent"
 
     def get_agent_info(self):
-        return orca.printer_agent.AgentInfo(AGENT_ID, "AnySharik", "0.3.85", "Anycubic Cloud")
+        return orca.printer_agent.AgentInfo(AGENT_ID, "AnySharik", "0.3.86", "Anycubic Cloud")
 
     def _post(self, page, payload):
         if not self._closed.is_set() and page is not None:
@@ -878,7 +878,16 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
             fields = ("curr_nozzle_temp", "curr_hotbed_temp", "target_nozzle_temp",
                       "target_hotbed_temp", "fan_speed_pct", "aux_fan_speed_pct",
                       "box_fan_level", "light_status", "print_speed_mode")
-            changes = {k: data[k] for k in fields if _to_number(data.get(k)) is not None}
+            # Some print reports carry fan and target values in data.settings.
+            # Explicit live fields take precedence, including zero.
+            settings = data.get("settings")
+            settings = settings if isinstance(settings, dict) else {}
+            nested_fields = ("target_nozzle_temp", "target_hotbed_temp", "fan_speed_pct",
+                             "aux_fan_speed_pct", "box_fan_level", "print_speed_mode")
+            changes = {k: settings[k] for k in nested_fields
+                       if _to_number(settings.get(k)) is not None
+                       and payload.get("state") == "done"}
+            changes.update({k: data[k] for k in fields if _to_number(data.get(k)) is not None})
             job = {k: data[k] for k in ("progress", "curr_layer", "total_layers", "remain_time")
                    if _to_number(data.get(k)) is not None}
             if not changes and not job:
@@ -2010,7 +2019,7 @@ if _ScriptBase is not None and hasattr(orca, "ExecutionResult"):
                 events = dict(agent._host_events)
                 mqtt = agent.mqtt.state if agent.mqtt else "off"
                 pid = agent.selected
-            lines = ["AnySharik 0.3.85", "Cloud session / Сессия: " + ("yes" if load_state().get("token") else "no"),
+            lines = ["AnySharik 0.3.86", "Cloud session / Сессия: " + ("yes" if load_state().get("token") else "no"),
                      "MQTT: " + str(mqtt), "Printer / Принтер: " + str(pid or "-")]
             lines.extend(key + ": " + value[0] + " (" + value[1] + ")" for key, value in sorted(events.items()))
             return orca.ExecutionResult.success("\n".join(lines))

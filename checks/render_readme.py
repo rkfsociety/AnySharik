@@ -184,6 +184,20 @@ def main():
             window.demoReceive({device_id:1,camera_session_id:second,camera_error:true,error:true});
             return cameraSid===null && q("camera-state").textContent==="Camera connection failed";
         }"""), "Camera opening is cancellable and late credentials/errors cannot affect a new session"
+        page.evaluate("data => window.demoReceive(data)", DEMO)
+        assert page.evaluate("""() => {
+            app.targets = {nozzle:235, bed:75, fan_model:80};
+            window.demoMessages=[];
+            openControlModal();
+            if(q("cm-fan-aux").value!=="" || !q("cm-chamber").disabled) return false;
+            saveControlModal();
+            if(demoMessages.length!==0) return false;
+            openControlModal();
+            q("cm-fan-model").value="0";
+            saveControlModal();
+            return demoMessages.length===1 &&
+                JSON.stringify(demoMessages[0].settings)==='{"fan_speed_pct":0}';
+        }"""), "Only explicitly changed fields may be sent, including intentional zero"
         if errors:
             raise RuntimeError("; ".join(errors))
         browser.close()
