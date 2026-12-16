@@ -7,7 +7,7 @@
 # name = "AnySharik"
 # description = "Anycubic Cloud printer control, printing and telemetry. Full access in plugin Permissions recommended for stable operation."
 # author = "AnySharik"
-# version = "0.3.77"
+# version = "0.3.78"
 # ///
 from __future__ import annotations
 
@@ -459,6 +459,8 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
         self._last_http = None
         self._poll_failures = 0
         self._poll_retry_at = 0.0
+        self._status_poll = None
+        self._device_generation = 0
         _agent = self
 
     def get_name(self):
@@ -744,6 +746,9 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
             self._camera_binding = None
             self._camera_offer_ticket = None
             old, self.mqtt = self.mqtt, None
+            self._device_generation += 1
+            self._status_poll = None
+            self._preview = None
             self._last_mqtt = self._last_http = None
             self._poll_failures = 0
             self._poll_retry_at = 0.0
@@ -1357,8 +1362,10 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
                 "motion": can_move(raw), "online": str(raw.get("device_status")) == "1"
                 if raw.get("device_status") is not None else None}
 
-    def _page_status(self, pid, raw, fetch=True):
+    def _page_status(self, pid, raw, fetch=True, current=None):
         status = _normalize_status(raw)
+        if current is not None and not current():
+            return status
         project = raw.get("project") if isinstance(raw, dict) else None
         if not isinstance(project, dict) or status["state"] not in ("Preparing", "Printing", "Paused"):
             if fetch:
@@ -1380,31 +1387,49 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
                 except (OSError, ValueError, http.client.HTTPException) as exc:
                     _log.warning("Preview unavailable (%s)", type(exc).__name__)
                     image = ""
-                cached = self._preview = (key, image, time.monotonic() + 60)
+                with self._lock:
+                    if current is not None and not current():
+                        return status
+                    cached = self._preview = (key, image, time.monotonic() + 60)
             if cached[1]:
                 status["thumbnail"] = cached[1]
         return status
 
     def poll_status_for_page(self, page, periodic=False):
-        if self._closed.is_set():
-            return
-        state = load_state()
-        token = state.get("token", "")
-        pid = self.selected
-        if not token or not pid:
-            return
-        now = time.monotonic()
-        if periodic and now < self._poll_retry_at:
-            return
-        if periodic and self._last_http is not None:
-            live = self._last_mqtt is not None and now - self._last_mqtt < 15
-            if now - self._last_http < (60 if live else 4):
+        with self._lock:
+            if self._closed.is_set():
                 return
+            token = load_state().get("token", "")
+            pid = self.selected
+            if not token or not pid:
+                return
+            now = time.monotonic()
+            if periodic:
+                if self._status_poll is not None or now < self._poll_retry_at:
+                    return
+                if self._last_http is not None:
+                    live = self._last_mqtt is not None and now - self._last_mqtt < 15
+                    if now - self._last_http < (60 if live else 4):
+                        return
+            # Explicit updates supersede older background requests. A device
+            # generation also invalidates A -> B -> A and disconnect/reconnect.
+            marker = object()
+            self._status_poll = marker
+            generation = self._device_generation
+
+        def current():
+            return (not self._closed.is_set() and self._status_poll is marker
+                    and generation == self._device_generation and pid == self.selected
+                    and token == load_state().get("token"))
+
         try:
             raw_status = CloudApi(token).status(pid)
-            status = self._page_status(pid, raw_status)
             with self._lock:
-                if self._closed.is_set() or pid != self.selected or token != load_state().get("token"):
+                if not current():
+                    return
+            status = self._page_status(pid, raw_status, current=current)
+            with self._lock:
+                if not current():
                     return
                 self._last_http = time.monotonic()
                 self._poll_failures = 0
@@ -1424,12 +1449,16 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
                                    **self._transport(raw_status)})
         except CloudError as exc:
             with self._lock:
-                if self._closed.is_set() or pid != self.selected or token != load_state().get("token"):
+                if not current():
                     return
                 if not isinstance(exc, AuthError):
                     self._poll_failures = min(self._poll_failures + 1, 5)
                     self._poll_retry_at = time.monotonic() + min(60, 5 * 2 ** (self._poll_failures - 1))
-            self._handle_failure(page, token, exc)
+                self._handle_failure(page, token, exc)
+        finally:
+            with self._lock:
+                if self._status_poll is marker:
+                    self._status_poll = None
 
     def control(self, action, page=None, target=None):
         state = load_state()

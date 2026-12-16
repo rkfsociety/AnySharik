@@ -498,6 +498,58 @@ class PluginTests(unittest.TestCase):
             self.assertEqual(agent._poll_failures, 0)
             self.assertEqual(agent._poll_retry_at, 0)
 
+    def test_periodic_poll_does_not_duplicate_inflight_request(self):
+        agent = self.agent
+        def status(pid):
+            agent.poll_status_for_page(self.page, periodic=True)
+            return {"device_status": 1}
+        self.api.status.side_effect = status
+        agent.poll_status_for_page(self.page)
+        self.api.status.assert_called_once_with(1)
+        self.assertIsNone(agent._status_poll)
+
+    def test_explicit_poll_supersedes_older_response(self):
+        agent = self.agent
+        def older(pid):
+            self.api.status.side_effect = None
+            self.api.status.return_value = {"device_status": 1,
+                "parameter": {"curr_nozzle_temp": 220}}
+            agent.poll_status_for_page(self.page)
+            return {"device_status": 1, "parameter": {"curr_nozzle_temp": 100}}
+        self.api.status.side_effect = older
+        agent.poll_status_for_page(self.page, periodic=True)
+        self.assertEqual(self.api.status.call_count, 2)
+        self.assertEqual(agent._status_cache[1][1]["parameter"]["curr_nozzle_temp"], 220)
+        self.page.post_message.assert_called_once()
+        self.assertIsNone(agent._status_poll)
+
+    def test_poll_rejects_response_after_switching_away_and_back(self):
+        agent = self.agent
+        def status(pid):
+            agent.select(2)
+            agent.select(1)
+            return {"device_status": 1,
+                "project": {"task_id": 1, "print_status": 1, "img": "https://example.com/a.png"}}
+        self.api.status.side_effect = status
+        with patch.object(p, "project_thumbnail") as fetch:
+            agent.poll_status_for_page(self.page)
+            fetch.assert_not_called()
+        self.assertNotIn(1, agent._status_cache)
+        self.page.post_message.assert_not_called()
+        self.assertIsNone(agent._status_poll)
+
+    def test_late_thumbnail_does_not_survive_device_switch(self):
+        agent = self.agent
+        self.api.status.return_value = {"device_status": 1,
+            "project": {"task_id": 1, "print_status": 1, "img": "https://example.com/a.png"}}
+        def fetch(url):
+            agent.select(2)
+            return "old-preview"
+        with patch.object(p, "project_thumbnail", side_effect=fetch):
+            agent.poll_status_for_page(self.page)
+        self.assertIsNone(agent._preview)
+        self.page.post_message.assert_not_called()
+
     def test_queued_poll_coalesces(self):
         page = p.CloudPage()
         page.post_message = Mock()
