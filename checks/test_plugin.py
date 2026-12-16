@@ -962,6 +962,13 @@ class PluginTests(unittest.TestCase):
             fetch.assert_called_once_with("url")
         self.page.post_message.assert_called_once()
 
+    def test_telemetry_ui_preserves_unchanged_control_markup(self):
+        html = p.CloudPage().get_ui()
+        self.assertIn("const stableMarkup = new WeakMap()", html)
+        self.assertIn("setStableMarkup(list, app.printers.map", html)
+        self.assertIn("setStableMarkup(tray, app.slots.map", html)
+        self.assertIn("if (!d.status) renderMaterials()", html)
+
     def test_collection_search_exit_and_scope_controls(self):
         html = p.CloudPage().get_ui()
         self.assertIn('id="history-search-exit"',html)

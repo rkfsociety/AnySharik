@@ -3395,6 +3395,15 @@ function setMaterialTab(btn, tab) {
   renderMaterials();
 }
 
+// Preserve existing controls (including focus) when generated content is unchanged.
+// Store the original markup, not innerHTML, because translation can edit text nodes.
+const stableMarkup = new WeakMap();
+function setStableMarkup(element, markup) {
+  const previous = stableMarkup.get(element);
+  if (previous && previous.markup === markup && previous.russian === russian) return;
+  element.innerHTML = markup;
+  stableMarkup.set(element, {markup, russian});
+}
 function safeSpoolColor(value) {
   return typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value) ? value.toUpperCase() : "#28302A";
 }
@@ -3413,11 +3422,11 @@ function renderMaterials() {
     const empty = !ext.type || ext.type === "Empty";
     const color = safeSpoolColor(ext.color);
     const style = empty ? "" : `style="--spool-color:${color}"`;
-    tray.innerHTML = `<button class="spool-slot" ${chosen?.online ? "" : "disabled"} onclick="openMaterialModal(-1)" title="External spool">
+    setStableMarkup(tray, `<button class="spool-slot" ${chosen?.online ? "" : "disabled"} onclick="openMaterialModal(-1)" title="External spool">
       <div class="spool-drum ${empty ? "empty" : ""}" ${style}></div>
       <span class="spool-type">${esc(empty ? t("Empty") : ext.type)}</span>
       <span class="external-label">${t("External spool")}</span>
-    </button>`;
+    </button>`);
     q("drying-section").classList.remove("drying-active");
     q("drying-section").style.display = "none";
     q("ace-temp").textContent = "--";
@@ -3427,7 +3436,7 @@ function renderMaterials() {
   q("dry-switch").disabled = !(chosen && chosen.online);
   const aceTempText = app.drying.cur != null ? app.drying.cur + "°C" : "--";
   q("ace-temp").textContent = aceTempText;
-  tray.innerHTML = app.slots.map((s, idx) => {
+  setStableMarkup(tray, app.slots.map((s, idx) => {
     const empty = !s.type || s.type === "Empty";
     const color = safeSpoolColor(s.color);
     const style = empty ? "" : `style="--spool-color:${color}"`;
@@ -3437,7 +3446,7 @@ function renderMaterials() {
       <span class="spool-type">${esc(empty ? t("Empty") : s.type)}</span>
       <span class="slot-color" aria-hidden="true">${empty ? "" : `<span style="background:${color}"></span><span>${color}</span>`}</span>
     </button>`;
-  }).join("");
+  }).join(""));
   q("drying-section").classList.toggle("drying-active", !!app.drying.on);
   q("dry-switch").classList.toggle("on", !!app.drying.on);
   q("dry-chip").textContent = aceTempText;
@@ -3779,11 +3788,11 @@ function printerArt(model) {
 function renderPrinters() {
   const list = q("printer-list");
   if (!app.printers.length) {
-    list.innerHTML = app.auth
+    setStableMarkup(list, app.auth
       ? '<div class="empty-box">No printers found in this account.</div>'
-      : '<div class="empty-box">Connect your account to load printers.</div>';
+      : '<div class="empty-box">Connect your account to load printers.</div>');
   } else {
-    list.innerHTML = app.printers.map(p => {
+    setStableMarkup(list, app.printers.map(p => {
       const id = Number(p.id) || 0;
       const selected = id === Number(app.selected);
       const online = !!p.online;
@@ -3797,7 +3806,7 @@ function renderPrinters() {
         </span>
         <span class="pill"><span class="dot ${online ? "online" : "offline"}"></span>${t(online ? "Online" : "Offline")}</span>
       </button>`;
-    }).join("");
+    }).join(""));
   }
 
   const chosen = app.printers.find(p => Number(p.id) === Number(app.selected));
@@ -3808,9 +3817,12 @@ function renderPrinters() {
   if (!isOnline) {
     q("job-controls").style.display = "none";
   }
-  q("btn-pause").disabled = !isOnline;
-  q("btn-resume").disabled = !isOnline;
-  q("btn-cancel").disabled = !isOnline;
+  // Job controls are governed by renderStatus, not unrelated page messages.
+  if (!isOnline || !app.lastStatus) {
+    q("btn-pause").disabled = true;
+    q("btn-resume").disabled = true;
+    q("btn-cancel").disabled = true;
+  }
 
   document.querySelectorAll("#card-materials button").forEach(btn => {
     btn.disabled = !isOnline;
@@ -3977,18 +3989,16 @@ function renderStatus(s, isMqtt) {
   }
   if (Array.isArray(s.slots) && s.slots.length) {
     app.slots = s.slots;
-    renderMaterials();
   }
   if (s.drying && typeof s.drying === "object") {
     const mergedDry = Object.assign({}, app.drying, s.drying);
     if (s.drying.cur == null && app.drying.cur != null) mergedDry.cur = app.drying.cur;
     app.drying = mergedDry;
-    renderMaterials();
   }
   if (s.external_spool && typeof s.external_spool === "object") {
     app.externalSpool = s.external_spool;
-    renderMaterials();
   }
+  renderMaterials();
   q("last-update").textContent = (russian ? "Обновлено " : "Updated ") + new Date().toLocaleTimeString();
   if (isOnline && isMqtt) {
     q("mqtt-dot").className = "dot online";
@@ -4250,7 +4260,7 @@ orca.onMessage(d => {
   if (chosen && d.has_ace != null) chosen.has_ace = d.has_ace;
   renderAuth();
   renderPrinters();
-  renderMaterials();
+  if (!d.status) renderMaterials();
   if (d.error || d.axis_sent) app.axisPending=false;
   if (d.error) app.motion=false;
   if (d.status) {

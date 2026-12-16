@@ -78,6 +78,35 @@ def main():
         if errors:
             raise RuntimeError("; ".join(errors))
         page.screenshot(path=str(PACKAGE / "panel.png"), animations="disabled")
+        # Exercise the actual browser DOM, not merely HTML string presence.
+        page.evaluate("""() => {
+            window.demoPrinterButton = document.querySelector("#printer-list button");
+            window.demoSlotButton = document.querySelector("#ace-tray button");
+            demoSlotButton.focus();
+        }""")
+        page.evaluate("data => window.demoReceive(data)", {
+            "device_id": 1, "mqtt": True, "status": dict(DEMO["status"], progress=65)
+        })
+        assert page.evaluate("""() =>
+            demoPrinterButton === document.querySelector("#printer-list button") &&
+            demoSlotButton === document.querySelector("#ace-tray button") &&
+            document.activeElement === demoSlotButton
+        """), "Unchanged printer and slot controls must retain identity and focus"
+        assert page.locator("#progress-text").inner_text() == "65%"
+        assert page.locator("#btn-resume").is_disabled()
+        page.evaluate("() => window.demoReceive({message:'Demo status message'})")
+        assert page.locator("#btn-resume").is_disabled()
+        updated_slots = [dict(DEMO["status"]["slots"][0], type="PLA"), *DEMO["status"]["slots"][1:]]
+        page.evaluate("data => window.demoReceive(data)", {
+            "device_id": 1, "mqtt": True, "status": dict(DEMO["status"], slots=updated_slots)
+        })
+        assert page.locator("#ace-tray .spool-type").first.inner_text() == "PLA"
+        page.evaluate("() => window.demoReceive({device_id:1, online:false})")
+        assert page.locator("#ace-tray button").first.is_disabled()
+        assert page.locator("#btn-pause").is_disabled()
+        assert page.locator("#btn-cancel").is_disabled()
+        if errors:
+            raise RuntimeError("; ".join(errors))
         browser.close()
 
 
