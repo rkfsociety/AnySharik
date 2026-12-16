@@ -151,6 +151,40 @@ def _extract_ace_status(sources):
     return (slots or None), drying, ext_spool
 
 
+def _light_value(value):
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)) and value in (0, 1):
+        return bool(value)
+    if isinstance(value, str):
+        text = value.strip().lower()
+        if text in ("1", "on", "true"):
+            return True
+        if text in ("0", "off", "false"):
+            return False
+    return None
+
+
+def _light_report(payload, light_type):
+    """Recognize light query/control replies, not unrelated status fields."""
+    if not isinstance(payload, dict) or payload.get("state") != "done":
+        return None
+    data = payload.get("data")
+    if not isinstance(data, dict):
+        return None
+    reports = data.get("lights")
+    if not isinstance(reports, list):
+        if payload.get("action") not in ("control", "query") or "brightness" not in data:
+            return None
+        reports = [data]
+    for item in reports:
+        if isinstance(item, dict) and str(item.get("type")) == str(light_type):
+            value = _light_value(item.get("status"))
+            if value is not None:
+                return value
+    return None
+
+
 def _normalize_status(payload):
     if not isinstance(payload, dict):
         return {"state": "Idle", "progress": 0, "file": "No active print", "nozzle": None, "bed": None}
@@ -240,8 +274,9 @@ def _normalize_status(payload):
         result["remain_min"] = max(0, int(round(remain_time)))
     if speed_mode is not None:
         result["speed_mode"] = int(round(speed_mode))
-    if light_raw is not None:
-        result["light_on"] = bool(int(light_raw)) if str(light_raw).isdigit() else bool(light_raw)
+    light_on = _light_value(light_raw)
+    if light_on is not None:
+        result["light_on"] = light_on
     if slots is not None:
         result["slots"] = slots
     if drying is not None:

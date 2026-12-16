@@ -687,6 +687,9 @@ class CloudApi:
         }
         return self.order(1233, printer_id, pid, data=payload)
 
+    def query_light(self, printer_id):
+        return self.order(1232, printer_id, 0)
+
     def set_ace_slot(self, printer_id, slot_index: int, material_type: str, color_rgb: list[int], box_id: int = 0):
         idx = int(slot_index)
         if idx < 0 or idx > 3:

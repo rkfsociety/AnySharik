@@ -322,6 +322,45 @@ class PluginTests(unittest.TestCase):
         sessions.close.assert_called_once_with("active")
         self.assertIsNone(agent._camera_binding)
 
+    def test_kobra_s1_light_command_and_mqtt_confirmation(self):
+        agent = self.agent
+        agent.printers = [{"id": 1, "model": "Anycubic Kobra S1"}]
+        agent.mqtt = Mock()
+        agent._page = self.page
+        agent.set_light(True, self.page)
+        self.api.set_light.assert_called_once_with(1, True, light_type=2)
+        self.assertTrue(self.page.post_message.call_args.args[0]["light_command_accepted"])
+        agent._mqtt_state(agent.mqtt, 1, {"action": "control", "state": "done",
+            "data": {"type": 2, "status": 1, "brightness": 100}})
+        self.assertTrue(self.page.post_message.call_args.args[0]["light_report"])
+        self.assertIsNone(agent._last_mqtt)
+        self.assertTrue(agent._page_status(1, {"device_status": 1}, fetch=False)["light_on"])
+        agent.set_light(False, self.page)
+        self.api.set_light.assert_called_with(1, False, light_type=2)
+        agent._mqtt_state(agent.mqtt, 1, {"action": "query", "state": "done",
+            "data": {"lights": [{"type": 1, "status": 1}, {"type": 2, "status": 0}]}})
+        self.assertFalse(self.page.post_message.call_args.args[0]["light_report"])
+        agent.disconnect_printer()
+        self.assertIsNone(agent._reported_light)
+
+    def test_cloud_light_orders(self):
+        client = api.CloudApi()
+        client.order = Mock()
+        client.project_id = Mock(return_value=123)
+        client.set_light(1, True, light_type=2)
+        client.order.assert_called_once_with(1233, 1, 123,
+            data={"type": 2, "status": 1, "brightness": 100})
+        client.set_light(1, False, light_type=2)
+        client.order.assert_called_with(1233, 1, 123,
+            data={"type": 2, "status": 0, "brightness": 0})
+        client.query_light(1)
+        client.order.assert_called_with(1232, 1, 0)
+
+    def test_light_status_false_strings_and_unknown(self):
+        self.assertFalse(p._normalize_status({"light_status": "false"})["light_on"])
+        self.assertFalse(p._normalize_status({"light_status": "off"})["light_on"])
+        self.assertNotIn("light_on", p._normalize_status({"light_status": "unknown"}))
+
     def test_native_camera_binding_rejects_stale_session_and_account(self):
         agent=self.agent
         agent._camera_binding=(self.page,1,"sid","test")

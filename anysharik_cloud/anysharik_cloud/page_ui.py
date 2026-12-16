@@ -2634,6 +2634,8 @@ const ru = {
   "About Device":"Об устройстве","Firmware info":"О прошивке","Details":"Подробности","Account settings":"Настройки аккаунта",
   "Disconnect":"Выйти","Model":"Модель","Firmware":"Прошивка","Temp":"Темп.","Telemetry":"Телеметрия","Camera":"Камера",
   "Press ▶ to start":"Нажмите ▶ для запуска",
+  "Light command sent. Waiting for printer.":"Команда подсветки отправлена. Ожидание принтера.",
+  "Light state not confirmed":"Состояние подсветки не подтверждено",
   "Camera connection failed":"Не удалось подключить камеру","Camera connection timed out":"Время подключения камеры истекло",
   "Camera stopped":"Камера выключена","Start camera":"Включить камеру","Stop camera":"Выключить камеру",
   "Fullscreen":"На весь экран","Live":"В эфире",
@@ -3576,13 +3578,32 @@ function feedFilament(act) {
   });
 }
 
+function renderLight() {
+  const chosen = app.printers.find(p => Number(p.id) === Number(app.selected));
+  const pending = typeof app.lightPending === "boolean";
+  const value = pending ? app.lightPending : app.lightOn;
+  q("light-switch").disabled = !chosen?.online || pending;
+  q("light-switch").classList.toggle("on", value === true);
+  setText("light-state", !chosen?.online ? "—" : pending ? "…" :
+    typeof value === "boolean" ? t(value ? "On" : "Off") : "—");
+}
+function clearLightPending() {
+  clearTimeout(app.lightTimer);
+  app.lightTimer = null;
+  app.lightPending = null;
+}
 function toggleLight() {
   const chosen = app.printers.find(p => Number(p.id) === Number(app.selected));
-  if (!chosen || !chosen.online) return;
+  if (!chosen || !chosen.online || typeof app.lightPending === "boolean") return;
   const nextOn = !app.lightOn;
-  app.lightOn = nextOn;
-  q("light-switch").classList.toggle("on", nextOn);
-  setText("light-state", t(nextOn ? "On" : "Off"));
+  app.lightPending = nextOn;
+  renderLight();
+  app.lightTimer = setTimeout(() => {
+    clearLightPending();
+    app.lightOn = null;
+    renderLight();
+    showBanner(t("Light state not confirmed"), "error");
+  },15000);
   orca.postMessage({ device_id: app.selected, action: "set_light", on: nextOn });
 }
 
@@ -3969,14 +3990,9 @@ function renderStatus(s, isMqtt) {
   const hours = Math.floor(minutes/60), mins = minutes%60;
   setText("job-remaining",remaining ? (hours ? hours+(russian?" ч ":"h ") : "")+mins+(russian?" мин":"m") : "—");
   setText("job-eta",remaining && !isPaused ? new Date(Date.now()+minutes*60000).toLocaleTimeString([], {hour:"2-digit",minute:"2-digit"}) : "—");
-  if (s.light_on != null) {
-    app.lightOn = !!s.light_on;
-  }
-  if (q("light-switch")) {
-    q("light-switch").disabled = !isOnline;
-    q("light-switch").classList.toggle("on", !!app.lightOn);
-    setText("light-state", isOnline ? (app.lightOn ? "On" : "Off") : "--");
-  }
+  if (typeof s.light_on === "boolean" && typeof app.lightPending !== "boolean")
+    app.lightOn = s.light_on;
+  renderLight();
   if (s.speed_mode != null) {
     app.speedMode = Number(s.speed_mode);
     document.querySelectorAll("#speed-mode-group .step-btn").forEach(btn => {
@@ -4210,7 +4226,8 @@ function resetDevice() {
   app.pollRetryAt=0;
   app.live=false;
   app.transport="off";
-  app.lightOn=false;
+  clearLightPending();
+  app.lightOn=null;
   app.speedMode=null;
   app.targets={};
   app.slots=[];
@@ -4231,6 +4248,16 @@ function resetDevice() {
 orca.onMessage(d => {
   if (!d || typeof d !== "object") return;
   if (d.device_id && Number(d.device_id) !== Number(app.selected)) return;
+  if (typeof d.light_report === "boolean") {
+    app.lightOn = d.light_report;
+    if (app.lightPending === d.light_report) clearLightPending();
+    renderLight();
+    return;
+  }
+  if (d.light_command_accepted === false) {
+    clearLightPending();
+    renderLight();
+  }
   if (d.upload_request !== undefined) {
     if (!app.auth || app.historyMode !== "files" || d.upload_request !== app.history.request || !app.fileUpload.pending || !q("history-modal").classList.contains("open")) return;
     if (d.upload_done !== undefined) {

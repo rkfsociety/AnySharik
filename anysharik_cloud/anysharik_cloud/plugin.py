@@ -7,7 +7,7 @@
 # name = "AnySharik"
 # description = "Anycubic Cloud printer control, printing and telemetry. Full access in plugin Permissions recommended for stable operation."
 # author = "AnySharik"
-# version = "0.3.83"
+# version = "0.3.84"
 # ///
 from __future__ import annotations
 
@@ -43,7 +43,7 @@ from .storage import DATA_DIR, LOGIN_PROFILE_DIR, ROOT, load_state, save_state, 
 from .page_ui import PAGE
 from .telemetry import (
     _build_anycubic_print_options, _build_orca_push_status, _build_orca_version_msg,
-    _extract_device_info, _hex_to_rgb, _normalize_status, _parse_ams_mapping, _to_number,
+    _extract_device_info, _hex_to_rgb, _normalize_status, _parse_ams_mapping, _to_number, _light_report,
 )
 from .gcode import extract_gcode, extract_cloud_upload, build_export_passport
 
@@ -456,6 +456,7 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
         self._sending_printers = set()
         self._cloud_delete_in_progress = False
         self._mqtt_fields = {}
+        self._reported_light = None
         self._ui_worker = ThreadPoolExecutor(max_workers=1)
         self._poll_worker = ThreadPoolExecutor(max_workers=1)
         self._collection_worker = ThreadPoolExecutor(max_workers=1)
@@ -479,7 +480,7 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
         return "AnySharik printer agent"
 
     def get_agent_info(self):
-        return orca.printer_agent.AgentInfo(AGENT_ID, "AnySharik", "0.3.83", "Anycubic Cloud")
+        return orca.printer_agent.AgentInfo(AGENT_ID, "AnySharik", "0.3.84", "Anycubic Cloud")
 
     def _post(self, page, payload):
         if not self._closed.is_set() and page is not None:
@@ -765,6 +766,7 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
             self._poll_failures = 0
             self._poll_retry_at = 0.0
             self._mqtt_fields.clear()
+            self._reported_light = None
             if old:
                 old.stop()
         return 0
@@ -852,9 +854,21 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
             client.start()
             return True
 
+    def _light_type(self, pid):
+        printer = self._find_printer(pid) or {}
+        model = str(printer.get("model") or "").lower()
+        return 2 if "kobra s1" in model else 1
+
     def _mqtt_state(self, client, pid, payload):
         with self._lock:
             if self._closed.is_set() or self.mqtt is not client or self.selected != pid or not isinstance(payload, dict):
+                return
+            light = _light_report(payload, self._light_type(pid))
+            if light is not None:
+                self._reported_light = light
+                if self._page is not None:
+                    self._post(self._page, {"device_id": pid, "light_report": light})
+                # A peripheral reply is not a fresh print telemetry sample.
                 return
             data = payload.get("data", payload)
             if not isinstance(data, dict):
@@ -992,6 +1006,11 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
 
         if selected_id == self.selected and token == load_state().get("token", ""):
             self._post(page, payload)
+            if chosen and token and self._light_type(selected_id) == 2:
+                try:
+                    CloudApi(token).query_light(selected_id)
+                except CloudError:
+                    _log.debug("Light status query unavailable")
 
     def cancel_file_previews(self, page, request_id):
         with self._lock:
@@ -1402,6 +1421,8 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
 
     def _page_status(self, pid, raw, fetch=True, current=None):
         status = _normalize_status(raw)
+        if pid == self.selected and self._reported_light is not None:
+            status["light_on"] = self._reported_light
         if current is not None and not current():
             return status
         project = raw.get("project") if isinstance(raw, dict) else None
@@ -1567,12 +1588,16 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
                 self._post(page, {"message": "Connect an account and select a printer first.", "error": True})
             return
         try:
-            CloudApi(token).set_light(pid, on)
-            if page:
-                self._post(page, {"message": "Printer light turned " + ("on." if on else "off."), "error": False})
+            CloudApi(token).set_light(pid, on, light_type=self._light_type(pid))
+            with self._lock:
+                if page and pid == self.selected and token == load_state().get("token"):
+                    self._post(page, {"device_id": pid, "light_command_accepted": True,
+                                      "message": "Light command sent. Waiting for printer.", "error": False})
         except CloudError as exc:
-            if page:
-                self._handle_failure(page, token, exc)
+            with self._lock:
+                if page and pid == self.selected and token == load_state().get("token"):
+                    self._post(page, {"device_id": pid, "light_command_accepted": False})
+                    self._handle_failure(page, token, exc)
 
     def set_ace_slot(self, slot_index: int, material_type: str, color_hex: str, page=None, target=None):
         state = load_state()
@@ -1985,7 +2010,7 @@ if _ScriptBase is not None and hasattr(orca, "ExecutionResult"):
                 events = dict(agent._host_events)
                 mqtt = agent.mqtt.state if agent.mqtt else "off"
                 pid = agent.selected
-            lines = ["AnySharik 0.3.83", "Cloud session / Сессия: " + ("yes" if load_state().get("token") else "no"),
+            lines = ["AnySharik 0.3.84", "Cloud session / Сессия: " + ("yes" if load_state().get("token") else "no"),
                      "MQTT: " + str(mqtt), "Printer / Принтер: " + str(pid or "-")]
             lines.extend(key + ": " + value[0] + " (" + value[1] + ")" for key, value in sorted(events.items()))
             return orca.ExecutionResult.success("\n".join(lines))
