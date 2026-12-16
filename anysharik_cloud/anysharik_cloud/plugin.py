@@ -7,7 +7,7 @@
 # name = "AnySharik"
 # description = "Anycubic Cloud printer control, printing and telemetry. Full access in plugin Permissions recommended for stable operation."
 # author = "AnySharik"
-# version = "0.3.84"
+# version = "0.3.85"
 # ///
 from __future__ import annotations
 
@@ -480,7 +480,7 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
         return "AnySharik printer agent"
 
     def get_agent_info(self):
-        return orca.printer_agent.AgentInfo(AGENT_ID, "AnySharik", "0.3.84", "Anycubic Cloud")
+        return orca.printer_agent.AgentInfo(AGENT_ID, "AnySharik", "0.3.85", "Anycubic Cloud")
 
     def _post(self, page, payload):
         if not self._closed.is_set() and page is not None:
@@ -2010,7 +2010,7 @@ if _ScriptBase is not None and hasattr(orca, "ExecutionResult"):
                 events = dict(agent._host_events)
                 mqtt = agent.mqtt.state if agent.mqtt else "off"
                 pid = agent.selected
-            lines = ["AnySharik 0.3.84", "Cloud session / Сессия: " + ("yes" if load_state().get("token") else "no"),
+            lines = ["AnySharik 0.3.85", "Cloud session / Сессия: " + ("yes" if load_state().get("token") else "no"),
                      "MQTT: " + str(mqtt), "Printer / Принтер: " + str(pid or "-")]
             lines.extend(key + ": " + value[0] + " (" + value[1] + ")" for key, value in sorted(events.items()))
             return orca.ExecutionResult.success("\n".join(lines))
