@@ -901,6 +901,47 @@ class PluginTests(unittest.TestCase):
             with self.assertRaises(p.CloudError):
                 p.extract_cloud_upload(src, 64)
 
+    def test_plate_extraction_cancel_removes_partial_output(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "cube.gcode.3mf"
+            payload = b"G" * (2 * 1024 * 1024)
+            with zipfile.ZipFile(src, "w") as archive:
+                archive.writestr("Metadata/plate_1.gcode", payload)
+            for extract in (lambda cancel: p.extract_cloud_upload(src, len(payload), cancel),
+                            lambda cancel: p.extract_gcode(src, 1, cancel)):
+                calls = iter((False, False, True))
+                with patch.object(tempfile, "tempdir", tmp):
+                    with self.assertRaisesRegex(p.CloudError, "Upload cancelled"):
+                        extract(lambda: next(calls))
+                self.assertEqual(list(Path(tmp).iterdir()), [src])
+
+    def test_plate_extraction_preserves_existing_destination(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "cube.gcode.3mf"
+            target = src.with_suffix("")
+            target.write_bytes(b"existing")
+            with zipfile.ZipFile(src, "w") as archive:
+                archive.writestr("Metadata/plate_1.gcode", b"G28")
+            with self.assertRaises(FileExistsError):
+                p.extract_cloud_upload(src, 64)
+            self.assertEqual(target.read_bytes(), b"existing")
+
+    def test_plate_extraction_corrupt_crc_cleans_output(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "cube.gcode.3mf"
+            payload = b"G28\nG1 X123"
+            with zipfile.ZipFile(src, "w") as archive:
+                archive.writestr("Metadata/plate_1.gcode", payload)
+            raw = src.read_bytes()
+            self.assertIn(payload, raw)
+            src.write_bytes(raw.replace(payload, b"X" + payload[1:], 1))
+            for extract in (lambda: p.extract_cloud_upload(src, 64),
+                            lambda: p.extract_gcode(src, 1)):
+                with patch.object(tempfile, "tempdir", tmp):
+                    with self.assertRaisesRegex(p.CloudError, "Invalid sliced 3MF"):
+                        extract()
+                self.assertEqual(list(Path(tmp).iterdir()), [src])
+
     def test_cloud_upload_sliced_3mf_integration(self):
         agent = self.agent
         self.api.cloud_files.return_value = {"page":2,"entries":[],"has_more":False}
