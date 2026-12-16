@@ -167,6 +167,23 @@ def main():
             requestBackgroundStatus();
             return demoMessages.length === 0;
         }"""), "Logout must stop automatic recovery"
+        page.evaluate("data => window.demoReceive(data)", DEMO)
+        assert page.evaluate("""() => {
+            window.demoMessages=[];
+            toggleCamera();
+            const first=cameraSid;
+            if(!first || demoMessages[0].session_id!==first) return false;
+            toggleCamera();
+            if(cameraSid!==null || demoMessages[1].action!=="camera_close" ||
+                demoMessages[1].session_id!==first) return false;
+            toggleCamera();
+            const second=cameraSid;
+            window.demoReceive({device_id:1,camera_session_id:first,camera_credentials:{token:"old"}});
+            window.demoReceive({device_id:1,camera_session_id:first,camera_error:true,error:true});
+            if(!second || first===second || cameraSid!==second || cameraPc!==null) return false;
+            window.demoReceive({device_id:1,camera_session_id:second,camera_error:true,error:true});
+            return cameraSid===null && q("camera-state").textContent==="Camera connection failed";
+        }"""), "Camera opening is cancellable and late credentials/errors cannot affect a new session"
         if errors:
             raise RuntimeError("; ".join(errors))
         browser.close()

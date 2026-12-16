@@ -7,7 +7,7 @@
 # name = "AnySharik"
 # description = "Anycubic Cloud printer control, printing and telemetry. Full access in plugin Permissions recommended for stable operation."
 # author = "AnySharik"
-# version = "0.3.82"
+# version = "0.3.83"
 # ///
 from __future__ import annotations
 
@@ -276,14 +276,17 @@ class CloudPage(orca.pages.PagesPluginCapabilityBase):
         try:
             if agent is not _agent or agent._closed.is_set():
                 return
-            if action not in ("login", "load", "refresh", "logout", "select", "poll_status", "history", "files", "delete_file", "upload_begin", "upload_chunk", "upload_finish", "print_file", "print_sources"):
+            if action not in ("login", "load", "refresh", "logout", "select", "poll_status", "history", "files", "delete_file", "upload_begin", "upload_chunk", "upload_finish", "print_file", "print_sources", "camera_close"):
                 if target != agent.selected:
                     raise CloudError("Printer changed. Please retry.")
             self._handle(agent, data, action, target)
         except Exception as exc:
             _log.warning("Page action failed (%s)", type(exc).__name__)
-            agent._post(self, {"error": True, "message": str(exc) if isinstance(exc, CloudError)
-                               else "Cloud operation failed"})
+            payload = {"error": True, "message": str(exc) if isinstance(exc, CloudError)
+                       else "Cloud operation failed"}
+            if action in ("camera_open", "camera_offer"):
+                payload.update(device_id=target, camera_session_id=data.get("session_id"), camera_error=True)
+            agent._post(self, payload)
         finally:
             with agent._lock:
                 agent._pending.discard(key)
@@ -331,6 +334,9 @@ class CloudPage(orca.pages.PagesPluginCapabilityBase):
                 raise CloudError("Install Microsoft Edge or Google Chrome to sign in")
             subprocess.Popen([browser, "https://cloud-universe.anycubic.com/"])
         elif action == "camera_open":
+            sid = data.get("session_id")
+            if not isinstance(sid, str) or not 1 <= len(sid) <= 128:
+                raise CloudError("Invalid camera session")
             token = load_state().get("token")
             if not token or not target or not agent._find_printer(target):
                 raise CloudError("Connect Anycubic Cloud and select a printer first.")
@@ -338,22 +344,22 @@ class CloudPage(orca.pages.PagesPluginCapabilityBase):
             with agent._lock:
                 if agent._closed.is_set() or token != load_state().get("token") or target != agent.selected:
                     return
-                agent._camera_offer_ticket = (self, target, token, cred)
-            agent._post(self, {"device_id": target, "camera_credentials": cred})
+                agent._camera_offer_ticket = (self, target, token, cred, sid)
+            agent._post(self, {"device_id": target, "camera_credentials": cred, "camera_session_id": sid})
         elif action == "camera_offer":
             if not isinstance(data.get("sdp"), str) or not isinstance(data.get("credentials"), dict):
                 raise CloudError("Invalid camera offer")
+            sid = data.get("session_id")
             token = load_state().get("token", "")
             with agent._lock:
                 ticket = agent._camera_offer_ticket
                 if (not token or target != agent.selected or not agent._find_printer(target)
                         or ticket is None or ticket[0] is not self or ticket[1:3] != (target, token)
-                        or ticket[3] != data["credentials"]):
+                        or ticket[3] != data["credentials"] or ticket[4] != sid):
                     raise CloudError("Printer changed. Please retry.")
                 agent._camera_offer_ticket = None
             if agent._camera_sessions is None:
                 agent._camera_sessions = CameraSessions()
-            sid = str(data.get("session_id") or target)
             sessions = agent._camera_sessions
             answer = sessions.offer(sid, ticket[3], data["sdp"], data.get("candidates") or [])
             with agent._lock:
@@ -370,17 +376,21 @@ class CloudPage(orca.pages.PagesPluginCapabilityBase):
         elif action == "camera_native_toggle":
             agent.native_camera_toggle(self, target, data)
         elif action == "camera_close":
-            sid = str(data.get("session_id") or target)
+            sid = data.get("session_id")
+            if not isinstance(sid, str) or not sid:
+                return
             with agent._lock:
                 ticket = agent._camera_offer_ticket
-                if ticket is not None and ticket[0] is self:
+                if ticket is not None and ticket[0] is self and ticket[1] == target and ticket[4] == sid:
                     agent._camera_offer_ticket = None
                 binding = agent._camera_binding
-                if binding is not None and binding[0] is self and binding[2] == sid:
-                    agent._stop_native_camera()
-                    agent._camera_binding = None
-            if agent._camera_sessions:
-                agent._camera_sessions.close(sid)
+                if binding is None or binding[:3] != (self, target, sid):
+                    return
+                agent._stop_native_camera()
+                agent._camera_binding = None
+                sessions = agent._camera_sessions
+            if sessions:
+                sessions.close(sid)
         elif action == "axis":
             token = load_state().get("token")
             if not token or not target or data.get("confirmed") is not True or not agent._find_printer(target):
@@ -469,7 +479,7 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
         return "AnySharik printer agent"
 
     def get_agent_info(self):
-        return orca.printer_agent.AgentInfo(AGENT_ID, "AnySharik", "0.3.72", "Anycubic Cloud")
+        return orca.printer_agent.AgentInfo(AGENT_ID, "AnySharik", "0.3.83", "Anycubic Cloud")
 
     def _post(self, page, payload):
         if not self._closed.is_set() and page is not None:
@@ -1975,7 +1985,7 @@ if _ScriptBase is not None and hasattr(orca, "ExecutionResult"):
                 events = dict(agent._host_events)
                 mqtt = agent.mqtt.state if agent.mqtt else "off"
                 pid = agent.selected
-            lines = ["AnySharik 0.3.72", "Cloud session / Сессия: " + ("yes" if load_state().get("token") else "no"),
+            lines = ["AnySharik 0.3.83", "Cloud session / Сессия: " + ("yes" if load_state().get("token") else "no"),
                      "MQTT: " + str(mqtt), "Printer / Принтер: " + str(pid or "-")]
             lines.extend(key + ": " + value[0] + " (" + value[1] + ")" for key, value in sorted(events.items()))
             return orca.ExecutionResult.success("\n".join(lines))

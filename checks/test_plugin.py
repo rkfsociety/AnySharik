@@ -298,6 +298,30 @@ class PluginTests(unittest.TestCase):
         self.assertIsNone(relay.current_frame())
         self.assertFalse(relay._thread.is_alive())
 
+    def test_camera_open_and_close_are_scoped_to_session(self):
+        agent = self.agent
+        agent.printers = [{"id": 1}]
+        page = p.CloudPage()
+        page.post_message = Mock()
+        self.api.open_camera.return_value = {"token": "demo"}
+        page._handle(agent, {"session_id": "new"}, "camera_open", 1)
+        self.assertEqual(page.post_message.call_args.args[0]["camera_session_id"], "new")
+        page._handle(agent, {"session_id": "old"}, "camera_close", 1)
+        self.assertEqual(agent._camera_offer_ticket[4], "new")
+        with self.assertRaises(p.CloudError):
+            page._handle(agent, {"session_id": "old", "sdp": "demo",
+                                "credentials": {"token": "demo"}}, "camera_offer", 1)
+        page._handle(agent, {"session_id": "new"}, "camera_close", 1)
+        self.assertIsNone(agent._camera_offer_ticket)
+        agent._camera_binding = (page, 1, "active", "test")
+        agent._camera_sessions = Mock()
+        sessions = agent._camera_sessions
+        page._handle(agent, {"session_id": "old"}, "camera_close", 1)
+        sessions.close.assert_not_called()
+        page._handle(agent, {"session_id": "active"}, "camera_close", 1)
+        sessions.close.assert_called_once_with("active")
+        self.assertIsNone(agent._camera_binding)
+
     def test_native_camera_binding_rejects_stale_session_and_account(self):
         agent=self.agent
         agent._camera_binding=(self.page,1,"sid","test")

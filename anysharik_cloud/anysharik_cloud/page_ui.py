@@ -2634,6 +2634,7 @@ const ru = {
   "About Device":"Об устройстве","Firmware info":"О прошивке","Details":"Подробности","Account settings":"Настройки аккаунта",
   "Disconnect":"Выйти","Model":"Модель","Firmware":"Прошивка","Temp":"Темп.","Telemetry":"Телеметрия","Camera":"Камера",
   "Press ▶ to start":"Нажмите ▶ для запуска",
+  "Camera connection failed":"Не удалось подключить камеру","Camera connection timed out":"Время подключения камеры истекло",
   "Camera stopped":"Камера выключена","Start camera":"Включить камеру","Stop camera":"Выключить камеру",
   "Fullscreen":"На весь экран","Live":"В эфире",
   "Materials":"Материалы","Spool":"Катушка","Drying":"Сушка","Drying temp":"Температура сушки","Remaining":"Осталось",
@@ -3251,6 +3252,7 @@ function refreshPrinters() {
 }
 
 function selectPrinter(id) {
+  stopCamera();
   app.selected = Number(id) || 0;
   resetDevice();
   renderPrinters();
@@ -4309,8 +4311,17 @@ orca.onMessage(d => {
     q("native-camera-button").textContent = t(nativeCameraActive ? "Stop sharing snapshots" : "Share snapshots with Orca");
     q("native-camera-state").textContent = t(d.native_camera_message || (nativeCameraActive ? "Local snapshots enabled" : ""));
   }
-  if (d.camera_credentials) startCamera(d.camera_credentials, d.device_id);
-  if (d.camera_answer) finishCamera(d.camera_answer);
+  if (d.camera_error) {
+    if (cameraSid && d.camera_session_id === cameraSid) {
+      stopCamera();
+      q("camera-state").textContent = t("Camera connection failed");
+    }
+    return;
+  }
+  if (d.camera_credentials && cameraSid && d.camera_session_id === cameraSid)
+    startCamera(d.camera_credentials, d.device_id, d.camera_session_id);
+  if (d.camera_answer && cameraSid && d.camera_session_id === cameraSid)
+    finishCamera(d.camera_answer, d.camera_session_id);
   if (d.auth === false || (d.email !== undefined && app.email !== (d.email || ""))) closeHistoryModal();
   if (d.auth !== undefined) app.auth = !!d.auth;
   if (typeof d.refresh_retry === "boolean") {
@@ -4365,7 +4376,7 @@ orca.onMessage(d => {
   }
 });
 
-let cameraPc=null,cameraCredentials=null,cameraSid=null;
+let cameraPc=null,cameraSid=null,cameraDevice=null,cameraTimer=null,cameraSerial=0,cameraIceCancel=null;
 let nativeCameraActive = false;
 function toggleNativeCamera() {
   if (!cameraPc || !cameraSid || !app.auth || q("camera-video").hidden) return;
@@ -4396,39 +4407,111 @@ setInterval(()=>{
   } catch (_) { /* A hidden or unavailable WebRTC frame is not shared. */ }
 },1000);
 q("camera-video").addEventListener("playing", () => {
-  if (q("camera-video").hidden) return;
+  if (!cameraPc || !cameraSid || q("camera-video").hidden) return;
+  clearTimeout(cameraTimer);
+  cameraTimer=null;
   q("camera-state").classList.add("live");
   q("camera-state").textContent = t("Live");
   q("native-camera-button").disabled = false;
 });
 function toggleCamera(){
-  if(cameraPc){stopCamera();return}
+  if(cameraSid){stopCamera();return}
+  if(!app.auth || !app.selected) return;
+  cameraDevice=app.selected;
+  cameraSid=String(cameraDevice)+"-"+Date.now()+"-"+(++cameraSerial);
+  const sid=cameraSid;
   q("camera-video").parentElement.classList.add("connecting");
   q("camera-state").textContent=t("Connecting");
-  orca.postMessage({action:"camera_open",device_id:app.selected});
+  q("camera-button").classList.add("stop");
+  q("camera-button").textContent=q("camera-button").title=t("Stop camera");
+  cameraTimer=setTimeout(()=>{
+    if(cameraSid!==sid)return;
+    stopCamera();
+    q("camera-state").textContent=t("Camera connection timed out");
+  },60000);
+  orca.postMessage({action:"camera_open",device_id:cameraDevice,session_id:sid});
 }
-async function startCamera(credentials,deviceId){
+async function startCamera(credentials,deviceId,sid){
+  if(cameraSid!==sid || cameraDevice!==Number(deviceId) || cameraPc) return;
+  let pc;
   try{
-    cameraCredentials=credentials; cameraSid=String(deviceId)+"-"+Date.now();
-    q("camera-button").classList.add("cam-overlay");
-    cameraPc=new RTCPeerConnection({iceServers:[]});
-    cameraPc.addTransceiver("video",{direction:"recvonly"});
-    cameraPc.ontrack=e=>{q("camera-video").srcObject=e.streams[0];q("camera-video").hidden=false;q("camera-button").classList.add("stop");q("camera-button").textContent=q("camera-button").title=t("Stop camera")};
-    const offer=await cameraPc.createOffer(); await cameraPc.setLocalDescription(offer);
-    await new Promise(resolve=>{if(cameraPc.iceGatheringState==="complete")resolve();else cameraPc.addEventListener("icegatheringstatechange",()=>{if(cameraPc.iceGatheringState==="complete")resolve()},{once:false})});
-    const sdp=cameraPc.localDescription.sdp;
-    const candidates=sdp.split("\\r\\n").filter(line=>line.startsWith("a=candidate:")).map(line=>line.slice(2));
-    orca.postMessage({action:"camera_offer",device_id:deviceId,session_id:cameraSid,credentials,sdp,candidates});
-  }catch(e){stopCamera();q("camera-state").textContent=String(e)}
+    pc=new RTCPeerConnection({iceServers:[]});
+    cameraPc=pc;
+    const current=()=>cameraPc===pc && cameraSid===sid;
+    pc.addTransceiver("video",{direction:"recvonly"});
+    pc.ontrack=e=>{
+      if(!current())return;
+      q("camera-video").srcObject=e.streams[0] || new MediaStream([e.track]);
+      q("camera-video").hidden=false;
+    };
+    pc.onconnectionstatechange=()=>{
+      if(current() && pc.connectionState==="failed"){
+        stopCamera();
+        q("camera-state").textContent=t("Camera connection failed");
+      }
+    };
+    const offer=await pc.createOffer();
+    if(!current())return;
+    await pc.setLocalDescription(offer);
+    if(!current())return;
+    await new Promise(resolve=>{
+      const finish=()=>{
+        pc.removeEventListener("icegatheringstatechange",check);
+        clearTimeout(timer);
+        if(cameraIceCancel===finish)cameraIceCancel=null;
+        resolve();
+      };
+      const check=()=>{if(pc.iceGatheringState==="complete")finish()};
+      const timer=setTimeout(finish,10000);
+      cameraIceCancel=finish;
+      pc.addEventListener("icegatheringstatechange",check);
+      check();
+    });
+    if(!current())return;
+    const sdp=pc.localDescription.sdp;
+    const candidates=sdp.split("\r\n").filter(line=>line.startsWith("a=candidate:")).map(line=>line.slice(2));
+    orca.postMessage({action:"camera_offer",device_id:deviceId,session_id:sid,credentials,sdp,candidates});
+  }catch(e){
+    if(cameraSid===sid){
+      stopCamera();
+      q("camera-state").textContent=t("Camera connection failed");
+    }
+  }
 }
-async function finishCamera(answer){
-  try{await cameraPc.setRemoteDescription({type:"answer",sdp:answer})}
-  catch(e){stopCamera();q("camera-state").textContent=String(e)}
-  finally{cameraCredentials=null}
+async function finishCamera(answer,sid){
+  const pc=cameraPc;
+  if(!pc || cameraSid!==sid)return;
+  try{await pc.setRemoteDescription({type:"answer",sdp:answer})}
+  catch(e){
+    if(cameraPc===pc && cameraSid===sid){
+      stopCamera();
+      q("camera-state").textContent=t("Camera connection failed");
+    }
+  }
 }
-function stopCamera(){resetNativeCamera();q("camera-state").classList.remove("live");q("camera-video").parentElement.classList.remove("connecting");if(cameraPc&&cameraSid)orca.postMessage({action:"camera_close",device_id:app.selected,session_id:cameraSid});if(cameraPc){cameraPc.close();cameraPc=null}cameraCredentials=null;q("camera-video").srcObject=null;q("camera-video").hidden=true;q("camera-button").classList.remove("stop");q("camera-button").textContent=q("camera-button").title=t("Start camera");q("camera-state").textContent=t("Camera stopped")}
+function stopCamera(){
+  const pc=cameraPc, sid=cameraSid, device=cameraDevice;
+  cameraPc=null; cameraSid=null; cameraDevice=null;
+  clearTimeout(cameraTimer); cameraTimer=null;
+  if(cameraIceCancel)cameraIceCancel();
+  resetNativeCamera();
+  const video=q("camera-video");
+  q("camera-state").classList.remove("live");
+  video.parentElement.classList.remove("connecting");
+  if(pc){
+    pc.ontrack=null; pc.onconnectionstatechange=null;
+    for(const receiver of pc.getReceivers()) receiver.track?.stop();
+    pc.close();
+  }
+  video.srcObject=null; video.hidden=true;
+  q("camera-button").classList.remove("stop");
+  q("camera-button").textContent=q("camera-button").title=t("Start camera");
+  q("camera-state").textContent=t("Camera stopped");
+  if(sid)orca.postMessage({action:"camera_close",device_id:device,session_id:sid});
+}
 function toggleCameraFullscreen(){const stage=q("camera-video").parentElement;if(document.fullscreenElement)document.exitFullscreen();else stage.requestFullscreen?.()}
 window.addEventListener("beforeunload",stopCamera);
+window.addEventListener("pagehide",stopCamera);
 
 // Preserve readable control sizes; the layout scrolls when space is limited.
 const plotObserver = new ResizeObserver(scheduleTemperaturePlot);
