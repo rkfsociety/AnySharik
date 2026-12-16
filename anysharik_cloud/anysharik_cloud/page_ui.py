@@ -1712,7 +1712,7 @@ button.danger.armed:hover:not(:disabled) {
   border-radius: var(--radius-sm);
 }
 #history-notice:empty { display:none; }
-#cloud-upload-button[hidden],#cloud-upload-input[hidden],#history-search-all[hidden],#history-page-label[hidden] { display:none; }
+#cloud-upload-button[hidden],#cloud-upload-input[hidden],#history-search-all[hidden],#history-search-exit[hidden],#history-page-label[hidden] { display:none; }
 .history-print-confirm { flex-basis:100%; display:flex; align-items:flex-start; gap:6px; font-size:12px;
   color: var(--fg); 
   background: var(--accent-soft);
@@ -2349,6 +2349,7 @@ body .history-filters input:focus,body .history-filters select:focus { outline:2
       <button id="cloud-upload-button" class="primary" onclick="q('cloud-upload-input').click()" hidden>Upload G-code / sliced 3MF</button>
       <input id="cloud-upload-input" type="file" accept=".gcode,.3mf" hidden onchange="beginCloudUpload(this)">
       <button id="history-refresh" onclick="requestHistory(app.history.page)">Refresh</button>
+      <button id="history-search-exit" type="button" onclick="exitCollectionSearch()" hidden>Back to pages</button>
       <span id="history-count"></span>
       <button id="history-clear" type="button" onclick="clearHistoryFilters()">Clear filters</button>
       <span class="history-page" id="history-page-label"><span>Page</span> <b id="history-page">1</b></span>
@@ -2564,6 +2565,10 @@ const ru = {
   "External spool material does not match the cloud file.":"Материал внешней катушки не соответствует файлу.",
   "Search all cloud files":"Поиск по всему облаку",
   "Search all print history":"Поиск по всей истории",
+  "Cancel search":"Отменить поиск",
+  "Back to pages":"Вернуться к страницам",
+  "Active search":"Активный поиск",
+  "Run a new search to look beyond these results.":"Запустите новый поиск, чтобы искать за пределами этих результатов.",
   "Search results across print history pages. Filters apply to the results.":"Результаты поиска по всей истории. Фильтры действуют на найденные задания.",
   "No matching jobs in history search":"В истории не найдено подходящих заданий",
   "Search results across cloud pages. Check the file before printing.":"Результаты поиска по страницам облака. Проверьте файл перед печатью.",
@@ -2766,6 +2771,11 @@ function searchAllCollections() {
   const query = q("history-search").value.trim();
   if (query) requestHistory(1,query);
 }
+function exitCollectionSearch() {
+  if (!app.auth || collectionBusy() || !app.history.query) return;
+  q("history-search").value = "";
+  requestHistory(1,"");
+}
 function requestHistory(page, query=app.history.query || "") {
   if (!app.auth || collectionBusy() || !Number.isInteger(page) || page < 1 || page > 10000) return;
   app.fileDelete.index = null;
@@ -2849,6 +2859,8 @@ function setFilePreview(box, image) {
   if (typeof image !== "string" || !image.startsWith("data:image/png;base64,") || image.length > 350000) return;
   const img = document.createElement("img");
   img.alt = "";
+  img.loading = "lazy";
+  img.decoding = "async";
   img.src = image;
   box.replaceChildren(img);
 }
@@ -3078,6 +3090,9 @@ function renderHistory() {
   q("history-search-all").textContent = t(files ? "Search all cloud files" : "Search all print history");
   q("history-search-all").disabled = h.loading || collectionBusy() || !q("history-search").value.trim();
   q("history-page-label").hidden = !!h.query;
+  q("history-search-exit").hidden = !h.query;
+  q("history-search-exit").disabled = collectionBusy();
+  q("history-search-exit").textContent = t(h.loading ? "Cancel search" : "Back to pages");
   q("history-column-2").textContent = t(files ? "Size" : "Printer");
   q("history-column-3").textContent = t(files ? "Uploaded" : "Created");
   q("history-column-4").textContent = t(files ? "Format" : "Status");
@@ -3085,7 +3100,14 @@ function renderHistory() {
   q("history-status-filter").style.display = files ? "none" : "";
   q("history-format-filter").style.display = files ? "" : "none";
   q("history-page").textContent = h.page;
-  q("history-notice").textContent = [t(app.fileDelete.notice || ""), h.limited ? t("Search limit reached. Results may be incomplete. Use a more specific name or browse cloud pages.") : ""].filter(Boolean).join(" ");
+  const draftQuery = q("history-search").value.trim();
+  const changedQuery = h.query && draftQuery.toLowerCase() !== h.query.toLowerCase();
+  q("history-notice").textContent = [
+    h.query ? t("Active search") + ": " + h.query + "." : "",
+    changedQuery ? t("Run a new search to look beyond these results.") : "",
+    t(app.fileDelete.notice || ""),
+    h.limited ? t("Search limit reached. Results may be incomplete. Use a more specific name or browse cloud pages.") : ""
+  ].filter(Boolean).join(" ");
   q("cloud-upload-button").hidden = !files;
   q("cloud-upload-button").disabled = h.loading || collectionBusy() || h.error;
   q("history-refresh").disabled = h.loading || collectionBusy();

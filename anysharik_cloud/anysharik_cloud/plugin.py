@@ -7,7 +7,7 @@
 # name = "AnySharik"
 # description = "Anycubic Cloud printer control, printing and telemetry. Full access in plugin Permissions recommended for stable operation."
 # author = "AnySharik"
-# version = "0.3.74"
+# version = "0.3.75"
 # ///
 from __future__ import annotations
 
@@ -972,14 +972,24 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
         def current():
             return (not self._closed.is_set() and self._file_preview_marker is marker
                     and token == load_state().get("token"))
+        # Group exact URLs only within this account-scoped request. Repeated
+        # print jobs may share a thumbnail; do not retain signed URLs or images
+        # in a cross-request cache.
+        grouped = {}
         for index, url in urls:
+            grouped.setdefault(url, []).append(index)
+        for url, indices in grouped.items():
             if not current():
                 return
             try:
                 image = project_thumbnail(url)
             except (OSError, ValueError, http.client.HTTPException):
                 continue
-            if image and current():
+            if not image:
+                continue
+            for index in indices:
+                if not current():
+                    return
                 self._post(marker[0], {"file_preview_request": marker[1],
                                        "file_preview_index": index, "file_preview": image})
 

@@ -884,6 +884,40 @@ class PluginTests(unittest.TestCase):
             fn(marker, token, urls)
             fetch.assert_called_once()
 
+    def test_file_preview_groups_exact_urls_only_within_request(self):
+        agent = self.agent
+        marker = (self.page, 35)
+        agent._file_preview_marker = marker
+        url = "https://cloud-slice-prod.s3.us-east-2.amazonaws.com/model.png"
+        urls = [(0,url+"?a"),(1,url+"?b"),(2,url+"?a"),(3,url+"?b")]
+        with patch.object(p,"project_thumbnail",side_effect=["data:image/png;base64,abc",""]) as fetch:
+            agent._load_file_previews(marker,"test",urls)
+            self.assertEqual(fetch.call_count,2)
+            self.assertEqual([x.args[0]["file_preview_index"] for x in self.page.post_message.call_args_list],[0,2])
+        self.page.post_message.reset_mock()
+        with patch.object(p,"project_thumbnail",return_value="data:image/png;base64,abc") as fetch:
+            agent._load_file_previews(marker,"test",[(0,url+"?a")])
+            fetch.assert_called_once_with(url+"?a")
+
+    def test_file_preview_stops_group_delivery_after_cancel(self):
+        agent = self.agent
+        marker = (self.page,35)
+        agent._file_preview_marker = marker
+        self.page.post_message.side_effect = lambda _: agent.cancel_file_previews(self.page,35)
+        with patch.object(p,"project_thumbnail",return_value="data:image/png;base64,abc") as fetch:
+            agent._load_file_previews(marker,"test",[(0,"url"),(1,"url"),(2,"other")])
+            fetch.assert_called_once_with("url")
+        self.page.post_message.assert_called_once()
+
+    def test_collection_search_exit_and_scope_controls(self):
+        html = p.CloudPage().get_ui()
+        self.assertIn('id="history-search-exit"',html)
+        self.assertIn('function exitCollectionSearch()',html)
+        self.assertIn('requestHistory(1,"");',html)
+        self.assertIn('Active search',html)
+        self.assertIn('Run a new search to look beyond these results.',html)
+        self.assertIn('img.decoding = "async"',html)
+
     def test_cloud_upload_stages_chunks_without_starting_print(self):
         agent = self.agent
         self.api.cloud_files.return_value = {"page": 2, "entries": [], "has_more": False}
