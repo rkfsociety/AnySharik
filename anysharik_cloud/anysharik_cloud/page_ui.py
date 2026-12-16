@@ -2643,6 +2643,7 @@ const ru = {
   "Anycubic Cloud Account":"Аккаунт Anycubic Cloud","Sign in on the official Anycubic Cloud page. Your password is never sent to this plugin.":"Войдите на сайте Anycubic Cloud. Плагин не получает ваш пароль.",
   "Sign in":"Войти","Sign in to Anycubic Cloud":"Вход в Anycubic Cloud","Sign in is required before you can use printer controls.":"Войдите, чтобы управлять принтерами.",
   "Waiting for the official Anycubic sign-in window...":"Ожидание окна входа Anycubic…","Waiting for Anycubic Cloud sign-in...":"Ожидание входа в Anycubic Cloud…",
+  "Cloud connection unavailable. Retrying automatically.":"Облако недоступно. Повторное подключение выполняется автоматически.",
   "Cloud login expired":"Войдите в облако повторно","Connected to Anycubic Cloud.":"Вход в Anycubic Cloud выполнен.",
   "Disconnected from Anycubic Cloud.":"Вы вышли из Anycubic Cloud.","Refreshing printer list...":"Обновление списка принтеров…",
   "Dismiss":"Скрыть","Click number to edit target":"Нажмите для изменения цели","Toggle printer light":"Подсветка","Click number to edit":"Нажмите для изменения",
@@ -2717,7 +2718,7 @@ const DRY_PRESETS = [
   { name: "PC", temp: 55, hours: 12 },
 ];
 const app = {
-  auth: false, email: "", printers: [], selected: 0, cancelArmed: false, cancelTimer: null, bannerTimer: null, deviceSlide: 0,
+  auth: false, refreshRetry: false, email: "", printers: [], selected: 0, cancelArmed: false, cancelTimer: null, bannerTimer: null, deviceSlide: 0,
   matTab: "ace1", editSlot: 0, draftType: "PETG", draftColor: "#28302A",
   externalSpool: { type: "Empty", color: "" },
   slots: [],
@@ -4283,6 +4284,8 @@ orca.onMessage(d => {
   if (d.camera_answer) finishCamera(d.camera_answer);
   if (d.auth === false || (d.email !== undefined && app.email !== (d.email || ""))) closeHistoryModal();
   if (d.auth !== undefined) app.auth = !!d.auth;
+  if (typeof d.refresh_retry === "boolean") app.refreshRetry = d.refresh_retry;
+  if (!app.auth) app.refreshRetry = false;
   if (d.email !== undefined) app.email = d.email || "";
   const changed = d.selected !== undefined && Number(d.selected) !== app.selected;
   if (d.selected !== undefined) app.selected = Number(d.selected) || 0;
@@ -4400,14 +4403,22 @@ document.addEventListener("visibilitychange", () => {
   } else scheduleTemperaturePlot();
 });
 
+function requestBackgroundStatus() {
+  if (!app.auth) return;
+  if (app.refreshRetry) {
+    orca.postMessage({action:"refresh", automatic:true});
+  } else if (app.selected) {
+    orca.postMessage({action:"poll_status"});
+  }
+}
 setInterval(() => {
   if (app.auth && app.selected) {
     pruneTemperatures(Date.now());
     scheduleTemperaturePlot();
     showTransport();
     updateMotion();
-    orca.postMessage({ action: "poll_status" });
   }
+  requestBackgroundStatus();
 }, 5000);
 </script>
 <div id="auth-gate" style="position:fixed;inset:0;background:radial-gradient(ellipse at top,var(--accent-soft),transparent 65%),var(--bg);display:grid;place-items:center;z-index:1000">

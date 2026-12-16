@@ -479,6 +479,60 @@ class PluginTests(unittest.TestCase):
         self.agent.poll_status_for_page(self.page, periodic=True)
         self.assertEqual(self.api.status.call_count, 2)
 
+    def test_initial_cloud_refresh_retries_without_selected_device(self):
+        agent = self.agent
+        agent.selected = 0
+        self.state["printer_id"] = 0
+        self.api.profile.side_effect = p.CloudError("temporary network failure")
+        with patch.object(p.time, "monotonic", return_value=100) as clock:
+            agent.refresh_page(self.page)
+            self.assertEqual(self.state["token"], "test")
+            self.assertTrue(self.page.post_message.call_args.args[0]["refresh_retry"])
+            self.assertEqual(agent._refresh_retry_at, 105)
+            clock.return_value = 104
+            agent.refresh_page(self.page, automatic=True)
+            self.api.profile.assert_called_once()
+            clock.return_value = 105
+            agent.refresh_page(self.page, automatic=True)
+            self.assertEqual(agent._refresh_retry_at, 115)
+            self.assertNotIn("message", self.page.post_message.call_args.args[0])
+            self.api.profile.side_effect = None
+            self.api.printers.return_value = [{"id": 1}]
+            self.api.status.return_value = {"device_status": 1}
+            clock.return_value = 115
+            agent.refresh_page(self.page, automatic=True)
+            self.assertEqual(agent.selected, 1)
+            self.assertFalse(self.page.post_message.call_args.args[0]["refresh_retry"])
+            self.assertEqual(agent._refresh_failures, 0)
+            self.assertEqual(agent._refresh_retry_at, 0)
+            self.assertEqual(self.api.profile.call_count, 3)
+            agent.refresh_page(self.page, automatic=True)
+            self.assertEqual(self.api.profile.call_count, 3)
+
+    def test_manual_refresh_bypasses_recovery_delay_and_auth_stops_retry(self):
+        agent = self.agent
+        self.api.profile.side_effect = p.CloudError("network unavailable")
+        with patch.object(p.time, "monotonic", return_value=100):
+            agent.refresh_page(self.page)
+            self.api.profile.side_effect = p.AuthError("expired")
+            agent.refresh_page(self.page)
+            self.assertEqual(self.api.profile.call_count, 2)
+            self.assertFalse(self.state["token"])
+            self.assertFalse(self.page.post_message.call_args.args[0]["refresh_retry"])
+            self.assertEqual(agent._refresh_failures, 0)
+            agent.refresh_page(self.page, automatic=True)
+            self.assertEqual(self.api.profile.call_count, 2)
+
+    def test_stale_refresh_failure_does_not_restart_old_account(self):
+        def fail():
+            self.state["token"] = "new"
+            raise p.CloudError("network unavailable")
+        self.api.profile.side_effect = fail
+        self.agent.refresh_page(self.page)
+        self.assertEqual(self.state["token"], "new")
+        self.assertEqual(self.agent._refresh_failures, 0)
+        self.page.post_message.assert_not_called()
+
     def test_http_poll_backoff_and_manual_recovery(self):
         agent = self.agent
         self.api.status.side_effect = p.CloudError("temporary network failure")

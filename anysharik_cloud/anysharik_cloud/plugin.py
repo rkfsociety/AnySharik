@@ -7,7 +7,7 @@
 # name = "AnySharik"
 # description = "Anycubic Cloud printer control, printing and telemetry. Full access in plugin Permissions recommended for stable operation."
 # author = "AnySharik"
-# version = "0.3.80"
+# version = "0.3.81"
 # ///
 from __future__ import annotations
 
@@ -301,7 +301,7 @@ class CloudPage(orca.pages.PagesPluginCapabilityBase):
             agent.selected = 0
             agent.refresh_page(self, banner="Disconnected from Anycubic Cloud.")
         elif action in ("load", "refresh"):
-            agent.refresh_page(self)
+            agent.refresh_page(self, automatic=action == "refresh" and data.get("automatic") is True)
         elif action == "poll_status":
             agent.poll_status_for_page(self, periodic=True)
         elif action in ("history", "files"):
@@ -460,6 +460,8 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
         self._poll_failures = 0
         self._poll_retry_at = 0.0
         self._status_poll = None
+        self._refresh_retry_at = 0.0
+        self._refresh_failures = 0
         self._device_generation = 0
         _agent = self
 
@@ -885,29 +887,53 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
             if not isinstance(exc, AuthError) and token:
                 message.update(auth=True)
             if isinstance(exc, AuthError):
+                self._refresh_retry_at = 0.0
+                self._refresh_failures = 0
                 self.disconnect_printer()
                 self.printers = []
                 self.selected = 0
                 self._status_cache.clear()
                 save_state({"token": "", "email": "", "printer_id": 0})
-                message.update(auth=False, email="", selected=0, printers=[])
+                message.update(auth=False, email="", selected=0, printers=[], refresh_retry=False)
         self._post(page, message)
 
-    def refresh_page(self, page, banner=None):
+    def refresh_page(self, page, banner=None, automatic=False):
         with self._lock:
             if self._closed.is_set():
                 return
+            state = load_state()
+            token = state.get("token", "")
+            email = state.get("email", "")
+            if automatic and (not token or not self._refresh_failures
+                              or time.monotonic() < self._refresh_retry_at):
+                return
             self._page = page
-        state = load_state()
-        token = state.get("token", "")
-        email = state.get("email", "")
         try:
             if token:
                 CloudApi(token).profile()
             ps = self.refresh() if token else []
         except CloudError as exc:
-            self._handle_failure(page, token, exc)
+            with self._lock:
+                if self._closed.is_set() or token != load_state().get("token", ""):
+                    return
+                if isinstance(exc, AuthError) or not token:
+                    self._handle_failure(page, token, exc)
+                    return
+                self._refresh_failures = min(self._refresh_failures + 1, 5)
+                self._refresh_retry_at = time.monotonic() + min(
+                    60, 5 * 2 ** (self._refresh_failures - 1))
+                # Keep the authenticated session on transient network failures.
+                # A page with no selected device must still be able to recover.
+                message = {"auth": True, "refresh_retry": True, "error": True}
+                if not automatic:
+                    message["message"] = "Cloud connection unavailable. Retrying automatically."
+                self._post(page, message)
             return
+        with self._lock:
+            if self._closed.is_set() or token != load_state().get("token", ""):
+                return
+            self._refresh_retry_at = 0.0
+            self._refresh_failures = 0
         selected_id = self.selected
         if selected_id and not self._find_printer(selected_id):
             self.select(0)
@@ -920,6 +946,7 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
         payload = {
             "auth": bool(token),
             "email": email,
+            "refresh_retry": False,
             "selected": selected_id,
             "printers": [],
         }

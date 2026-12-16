@@ -56,7 +56,7 @@ def main():
         page.add_init_script("""
             window.orca = {
                 onMessage: callback => { window.demoReceive = callback; },
-                postMessage: () => {}
+                postMessage: message => { (window.demoMessages ||= []).push(message); }
             };
         """)
         page.clock.set_fixed_time(datetime(2026, 12, 16, 8, 36, tzinfo=timezone.utc))
@@ -132,6 +132,19 @@ def main():
             plotTemperatures();
             return canvas.width === width && canvas.height === height;
         }""")
+        assert page.evaluate("""() => {
+            window.demoReceive({auth:true, selected:0, printers:[], refresh_retry:true});
+            window.demoMessages = [];
+            requestBackgroundStatus();
+            return demoMessages.length === 1 &&
+                demoMessages[0].action === "refresh" && demoMessages[0].automatic === true;
+        }"""), "An authenticated page with no selected printer must retry cloud discovery"
+        assert page.evaluate("""() => {
+            window.demoReceive({auth:false, refresh_retry:false});
+            window.demoMessages = [];
+            requestBackgroundStatus();
+            return demoMessages.length === 0;
+        }"""), "Logout must stop automatic recovery"
         if errors:
             raise RuntimeError("; ".join(errors))
         browser.close()
