@@ -1810,8 +1810,13 @@ class PluginTests(unittest.TestCase):
         self.assertIn('id="cloud-upload-button" class="primary"', ui)
         self.assertIn('q("history-modal").dataset.mode', ui)
         self.assertIn("appendFileActions(appendFilePreview", ui)
-        self.assertIn("--orca-bg", ui)
-        self.assertIn("--orca-accent", ui)
+        for token in ("--bg", "--canvas", "--fg", "--accent", "--font"):
+            self.assertIn(token + ":", ui)
+            self.assertIn("var(" + token + ")", ui)
+        for host_token in ("--orca-bg", "--orca-fg", "--orca-accent", "--orca-font"):
+            self.assertNotIn(host_token, ui)
+        self.assertIn('data-anysharik-theme="dark"', ui)
+        self.assertIn(':root[data-anysharik-theme="light"]', ui)
 
     def test_axis_uses_printer_order_without_project(self):
         client = api.CloudApi()
