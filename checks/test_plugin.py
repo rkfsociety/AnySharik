@@ -639,6 +639,53 @@ class PluginTests(unittest.TestCase):
             self.assertEqual(agent._poll_retry_at, 0)
             self.assertEqual(self.page.post_message.call_args.args[0]["poll_retry_after_s"], 0)
 
+    def test_http_poll_retains_recent_missing_fans_but_not_expired_values(self):
+        agent = self.agent
+        self.api.status.return_value = {"device_status": 1, "project": {
+            "task_id": 25, "print_status": 1, "progress": 10}}
+        agent._mqtt_fields = {"fan_speed_pct": (90, 0), "aux_fan_speed_pct": (90, 45)}
+        with patch.object(p.time, "monotonic", return_value=100) as clock:
+            agent.poll_status_for_page(self.page)
+            status = self.page.post_message.call_args.args[0]["status"]
+            self.assertEqual((status["fan_model"], status["fan_aux"]), (0, 45))
+            self.assertEqual(status["progress"], 10)
+            clock.return_value = 211
+            agent.poll_status_for_page(self.page)
+            status = self.page.post_message.call_args.args[0]["status"]
+            self.assertNotIn("fan_model", status)
+            self.assertNotIn("fan_aux", status)
+            self.assertEqual(agent._mqtt_fields, {})
+
+    def test_http_explicit_value_replaces_older_mqtt_and_offline_clears(self):
+        agent = self.agent
+        agent._mqtt_fields = {"fan_speed_pct": (90, 80)}
+        with patch.object(p.time, "monotonic", return_value=100):
+            self.api.status.return_value = {"device_status": 1, "fan_speed_pct": 0}
+            agent.poll_status_for_page(self.page)
+            self.assertEqual(self.page.post_message.call_args.args[0]["status"]["fan_model"], 0)
+            self.assertNotIn("fan_speed_pct", agent._mqtt_fields)
+            self.api.status.return_value = {"device_status": 1}
+            agent.poll_status_for_page(self.page)
+            self.assertNotIn("fan_model", self.page.post_message.call_args.args[0]["status"])
+            agent._mqtt_fields = {"fan_speed_pct": (100, 50)}
+            self.api.status.return_value = {"device_status": 2}
+            agent.poll_status_for_page(self.page)
+            self.assertEqual(agent._mqtt_fields, {})
+
+    def test_new_mqtt_measurement_during_http_wins_over_top_level_alias(self):
+        agent = self.agent
+        with patch.object(p.time, "monotonic", return_value=100) as clock:
+            def response(pid):
+                clock.return_value = 101
+                agent._mqtt_fields["curr_nozzle_temp"] = (101, 225)
+                return {"device_status": 1, "nozzle": 200,
+                        "project": {"task_id": 3, "print_status": 1, "progress": 12}}
+            self.api.status.side_effect = response
+            agent.poll_status_for_page(self.page)
+            status = self.page.post_message.call_args.args[0]["status"]
+            self.assertEqual(status["nozzle"], 225)
+            self.assertEqual(status["progress"], 12)
+
     def test_periodic_poll_does_not_duplicate_inflight_request(self):
         agent = self.agent
         def status(pid):

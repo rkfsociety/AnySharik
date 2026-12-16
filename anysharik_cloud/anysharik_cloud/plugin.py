@@ -7,7 +7,7 @@
 # name = "AnySharik"
 # description = "Anycubic Cloud printer control, printing and telemetry. Full access in plugin Permissions recommended for stable operation."
 # author = "AnySharik"
-# version = "0.3.86"
+# version = "0.3.87"
 # ///
 from __future__ import annotations
 
@@ -431,6 +431,7 @@ class CloudPage(orca.pages.PagesPluginCapabilityBase):
 
 class CloudAgent(orca.printer_agent.PrinterAgentBase):
     STATUS_CACHE_TTL = 5.0
+    MQTT_FIELD_TTL = 120.0
 
     def __init__(self):
         global _agent
@@ -480,7 +481,7 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
         return "AnySharik printer agent"
 
     def get_agent_info(self):
-        return orca.printer_agent.AgentInfo(AGENT_ID, "AnySharik", "0.3.86", "Anycubic Cloud")
+        return orca.printer_agent.AgentInfo(AGENT_ID, "AnySharik", "0.3.87", "Anycubic Cloud")
 
     def _post(self, page, payload):
         if not self._closed.is_set() and page is not None:
@@ -1463,6 +1464,37 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
                 status["thumbnail"] = cached[1]
         return status
 
+    def _merge_http_measurements(self, raw, started):
+        """Under the agent lock, reconcile an HTTP snapshot with MQTT fields."""
+        if str(raw.get("device_status")) != "1":
+            self._mqtt_fields.clear()
+            return raw
+        normalized = _normalize_status(raw)
+        names = {
+            "curr_nozzle_temp": "nozzle", "curr_hotbed_temp": "bed",
+            "target_nozzle_temp": "nozzle_target", "target_hotbed_temp": "bed_target",
+            "fan_speed_pct": "fan_model", "aux_fan_speed_pct": "fan_aux",
+            "box_fan_level": "fan_exhaust", "light_status": "light_on",
+            "print_speed_mode": "speed_mode",
+        }
+        now = time.monotonic()
+        overlay = {}
+        for key, (stamp, value) in list(self._mqtt_fields.items()):
+            # A report arriving during HTTP wins. Otherwise only fill a missing
+            # measurement, with a bounded lifetime. Never merge job identity.
+            if now - stamp > self.MQTT_FIELD_TTL:
+                self._mqtt_fields.pop(key, None)
+            elif stamp > started or normalized.get(names.get(key, key)) is None:
+                overlay[key] = value
+            else:
+                self._mqtt_fields.pop(key, None)
+        if not overlay:
+            return raw
+        raw = dict(raw)
+        parameters = raw.get("parameter")
+        raw["parameter"] = {**(parameters if isinstance(parameters, dict) else {}), **overlay}
+        return raw
+
     def poll_status_for_page(self, page, periodic=False):
         with self._lock:
             if self._closed.is_set():
@@ -1502,14 +1534,9 @@ class CloudAgent(orca.printer_agent.PrinterAgentBase):
                 self._last_http = time.monotonic()
                 self._poll_failures = 0
                 self._poll_retry_at = 0.0
-                # HTTP is authoritative for job identity and lifecycle. Preserve only
-                # newer MQTT device measurements, never an old job's progress.
-                newer = {key: value for key, (stamp, value) in self._mqtt_fields.items()
-                         if stamp > now}
-                if newer and str(raw_status.get("device_status")) == "1":
-                    raw_status = dict(raw_status)
-                    parameters = raw_status.get("parameter")
-                    raw_status["parameter"] = {**(parameters if isinstance(parameters, dict) else {}), **newer}
+                merged = self._merge_http_measurements(raw_status, now)
+                if merged is not raw_status:
+                    raw_status = merged
                     status = self._page_status(pid, raw_status, fetch=False)
                 self._status_cache[pid] = (self._last_http, raw_status)
                 self._emit_message(pid, _build_orca_push_status(self._find_printer(pid) or {"id": pid}, raw_status))
@@ -2019,7 +2046,7 @@ if _ScriptBase is not None and hasattr(orca, "ExecutionResult"):
                 events = dict(agent._host_events)
                 mqtt = agent.mqtt.state if agent.mqtt else "off"
                 pid = agent.selected
-            lines = ["AnySharik 0.3.86", "Cloud session / Сессия: " + ("yes" if load_state().get("token") else "no"),
+            lines = ["AnySharik 0.3.87", "Cloud session / Сессия: " + ("yes" if load_state().get("token") else "no"),
                      "MQTT: " + str(mqtt), "Printer / Принтер: " + str(pid or "-")]
             lines.extend(key + ": " + value[0] + " (" + value[1] + ")" for key, value in sorted(events.items()))
             return orca.ExecutionResult.success("\n".join(lines))

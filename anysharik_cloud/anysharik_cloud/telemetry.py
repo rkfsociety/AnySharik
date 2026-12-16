@@ -237,18 +237,21 @@ def _normalize_status(payload):
     file_name = str(raw_file) if raw_file not in (None, "") else "No active print"
     file_name = re.sub(r"(?<=.)-(?:anysharik|job)-[a-z0-9_]{8}(?:\.gcode)?$", "", file_name)
 
-    nozzle = _to_number(_pick_value(sources, "nozzle", "nozzle_temp", "curr_nozzle_temp", "temp_nozzle"))
-    nozzle_target = _to_number(_pick_value(sources, "nozzle_target", "target_nozzle_temp"))
-    bed = _to_number(_pick_value(sources, "bed", "bed_temp", "hotbed_temp", "curr_hotbed_temp"))
-    bed_target = _to_number(_pick_value(sources, "bed_target", "target_hotbed_temp", "target_bed_temp"))
-    fan_model = _to_number(_pick_value(sources, "fan_speed_pct", "model_fan_speed", "fan_model"))
-    fan_aux = _to_number(_pick_value(sources, "aux_fan_speed_pct", "aux_fan_speed", "fan_aux"))
-    fan_exhaust = _to_number(_pick_value(sources, "box_fan_level", "exhaust_fan_speed_pct", "fan_exhaust"))
+    # The agent merges live MQTT measurements into the parameter block.
+    # Prefer those values over top-level aliases and sliced job settings.
+    measurements = (parameter, inner, settings, project, ace_dict, payload)
+    nozzle = _to_number(_pick_value(measurements, "curr_nozzle_temp", "nozzle", "nozzle_temp", "temp_nozzle"))
+    nozzle_target = _to_number(_pick_value(measurements, "target_nozzle_temp", "nozzle_target"))
+    bed = _to_number(_pick_value(measurements, "curr_hotbed_temp", "bed", "bed_temp", "hotbed_temp"))
+    bed_target = _to_number(_pick_value(measurements, "target_hotbed_temp", "bed_target", "target_bed_temp"))
+    fan_model = _to_number(_pick_value(measurements, "fan_speed_pct", "model_fan_speed", "fan_model"))
+    fan_aux = _to_number(_pick_value(measurements, "aux_fan_speed_pct", "aux_fan_speed", "fan_aux"))
+    fan_exhaust = _to_number(_pick_value(measurements, "box_fan_level", "exhaust_fan_speed_pct", "fan_exhaust"))
     curr_layer = _to_number(_pick_value(sources, "curr_layer", "current_layer"))
     total_layers = _to_number(_pick_value(sources, "total_layers", "total_layer"))
     remain_time = _to_number(_pick_value(sources, "remain_time", "remaining_time"))
-    speed_mode = _to_number(_pick_value(sources, "print_speed_mode", "speed_mode"))
-    light_raw = _pick_value(sources, "light_status", "led_status", "camera_light")
+    speed_mode = _to_number(_pick_value(measurements, "print_speed_mode", "speed_mode"))
+    light_raw = _pick_value(measurements, "light_status", "led_status", "camera_light")
     slots, drying, ext_spool = _extract_ace_status((inner, payload))
 
     result = {
