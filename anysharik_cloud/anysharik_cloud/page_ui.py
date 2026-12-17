@@ -1,4 +1,4 @@
-PLUGIN_VERSION = "0.4.1"
+PLUGIN_VERSION = "0.4.2"
 
 PAGE = r"""<!doctype html>
 <html lang="en" data-anysharik-theme="dark">
