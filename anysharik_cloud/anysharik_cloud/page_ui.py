@@ -4685,10 +4685,40 @@ function recordTemperature(at, nozzle, bed) {
   if (last && at < last.at) samples.length = 0;
   // Keep the latest reading in each fixed one-second bucket. Comparing with
   // the previous reading's age would erase history under continuous MQTT updates.
-  if (samples.length && Math.floor(samples[samples.length-1].at/1000) === Math.floor(at/1000))
-    samples[samples.length-1] = sample;
+  if (last && !last.offline && samples.length && Math.floor(last.at/1000) === Math.floor(at/1000))
+    samples[samples.length-1] = {at, nozzle:sample.nozzle ?? last.nozzle, bed:sample.bed ?? last.bed};
   else samples.push(sample);
   pruneTemperatures(at);
+}
+function markTemperatureOffline(at) {
+  const last = samples[samples.length-1];
+  if (!last || last.offline) return;
+  if (at < last.at) samples.length = 0;
+  else samples.push({at, nozzle:null, bed:null, offline:true});
+  pruneTemperatures(at);
+}
+// HTTP reconciliation runs once per minute while MQTT is healthy.
+// Bridge that interval plus three 5-second polling ticks, not longer outages.
+const TEMPERATURE_LIVE_GAP_MS = 20000;
+const TEMPERATURE_BRIDGE_MS = 75000;
+function temperatureSegments(readings, key) {
+  const segments = [];
+  let segment = [];
+  for (const sample of readings) {
+    if (sample.offline) {
+      segment = [];
+      continue;
+    }
+    // Partial telemetry for the other sensor is not a disconnect.
+    if (sample[key] == null) continue;
+    const prev = segment[segment.length-1];
+    if (!prev || sample.at-prev.at > TEMPERATURE_BRIDGE_MS) {
+      segment = [];
+      segments.push(segment);
+    }
+    segment.push(sample);
+  }
+  return segments;
 }
 function pruneTemperatures(now) {
   let first = 0;
@@ -4717,8 +4747,8 @@ function showSample() {
   const rect = plot.getBoundingClientRect();
   const x = (pointerX - rect.left) * plot.clientWidth / rect.width;
   const at = plotScale.from + (x - plotScale.left) / plotScale.width * TEMPERATURE_WINDOW_MS;
-  const nearest = samples.reduce((a,b) => Math.abs(a.at-at) < Math.abs(b.at-at) ? a : b);
-  if (x < plotScale.left || Math.abs(nearest.at-at) > 10000) return;
+  const nearest = samples.reduce((a,b) => !a || Math.abs(b.at-at) < Math.abs(a.at-at) ? b : a, null);
+  if (!nearest || nearest.offline || x < plotScale.left || Math.abs(nearest.at-at) > 10000) return;
   const temp = value => value == null ? "—" :
     Number(value).toLocaleString(russian ? "ru" : "en", {maximumFractionDigits:1}) + "°C";
   sampleTip.textContent = [
@@ -4775,35 +4805,44 @@ function plotTemperatures() {
     gradient.addColorStop(0,color+"2b");
     gradient.addColorStop(.8,color+"17");
     gradient.addColorStop(1,color+"00");
-    // Close each continuous segment separately so gaps stay empty.
-    let prev=null, startX;
-    function finishSegment(){
-      if(!prev)return;
-      ctx.stroke();
-      ctx.lineTo(prev.x,y(0));
-      ctx.lineTo(startX,y(0));
+    // Use real sample times. Dashed links identify intervals without measurements;
+    // never extend the trace into the future or across a known outage.
+    let lastPoint = null;
+    for (const segment of temperatureSegments(samples, key)) {
+      const points = segment.map(sample => ({
+        x:left+(sample.at-from)/TEMPERATURE_WINDOW_MS*plotScale.width,
+        top:y(sample[key]), at:sample.at
+      }));
+      const first = points[0], last = points[points.length-1];
+      ctx.beginPath();
+      ctx.moveTo(first.x,first.top);
+      for (const point of points.slice(1)) ctx.lineTo(point.x,point.top);
+      ctx.lineTo(last.x,y(0));
+      ctx.lineTo(first.x,y(0));
       ctx.save();
       ctx.fillStyle=gradient;
       ctx.fill();
       ctx.restore();
-      prev=null;
-    }
-    for(const sample of samples) {
-      if(sample[key]==null) {finishSegment();continue;}
-      const x=left+(sample.at-from)/TEMPERATURE_WINDOW_MS*plotScale.width;
-      const top=y(sample[key]);
-      if(!prev || sample.at-prev.at>20000) {
-        finishSegment();
+      // Stroke short intervals normally and mark interpolated ones as dashed.
+      for (let i=1; i<points.length; i++) {
+        const prev = points[i-1], point = points[i];
+        ctx.setLineDash(point.at-prev.at > TEMPERATURE_LIVE_GAP_MS ? [4,3] : []);
         ctx.beginPath();
-        startX=x;
-        ctx.moveTo(x,top);
+        ctx.moveTo(prev.x,prev.top);
+        ctx.lineTo(point.x,point.top);
+        ctx.stroke();
       }
-      else ctx.lineTo(x,top);
-      prev={x,top,at:sample.at};
+      ctx.setLineDash([]);
+      if (points.length === 1) {
+        ctx.beginPath();
+        ctx.arc(first.x,first.top,2,0,Math.PI*2);
+        ctx.fill();
+      }
+      lastPoint=last;
     }
-    const lastPoint=prev;
-    finishSegment();
-    if(lastPoint){ctx.beginPath();ctx.arc(lastPoint.x,lastPoint.top,4,0,Math.PI*2);ctx.fill();}
+    if(lastPoint && !samples[samples.length-1]?.offline){
+      ctx.beginPath();ctx.arc(lastPoint.x,lastPoint.top,4,0,Math.PI*2);ctx.fill();
+    }
   }
 }
 
@@ -5050,6 +5089,10 @@ orca.onMessage(d => {
   const chosen = app.printers.find(p => Number(p.id) === Number(app.selected));
   if (chosen && d.online != null) chosen.online = d.online;
   if (chosen && d.has_ace != null) chosen.has_ace = d.has_ace;
+  if (chosen?.online === false && (d.online != null || d.printers !== undefined)) {
+    markTemperatureOffline(Date.now());
+    scheduleTemperaturePlot();
+  }
   renderAuth();
   renderPrinters();
   if (!d.status) renderMaterials();

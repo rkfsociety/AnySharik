@@ -3,6 +3,8 @@ import io
 import os
 import json
 import ssl
+import shutil
+import subprocess
 import struct
 import sys
 import time
@@ -1329,6 +1331,33 @@ class PluginTests(unittest.TestCase):
         self.assertIn("function scheduleTemperaturePlot()", html)
         self.assertEqual(html.count("new ResizeObserver("), 1)
         self.assertIn("ctx.clearRect(0,0,w,h)", html)
+
+    @unittest.skipUnless(shutil.which("node"), "Node.js required for graph regression")
+    def test_temperature_history_bridges_normal_gaps_but_not_outages(self):
+        html = p.CloudPage().get_ui()
+        start = html.index("const samples = [];")
+        end = html.index("let temperatureFrame", start)
+        script = "const panelPrefs = {chart: 10};\n" + html[start:end] + """
+const assert = require("node:assert/strict");
+recordTemperature(1000,244,75);
+recordTemperature(1500,null,76);
+assert.deepEqual(samples[0], {at:1500,nozzle:244,bed:76});
+recordTemperature(11000,null,75);
+recordTemperature(61000,245,75);
+assert.deepEqual(temperatureSegments(samples,"nozzle").map(s=>s.map(p=>p.at)), [[1500,61000]]);
+assert.equal(temperatureSegments(samples,"bed").length,1);
+recordTemperature(137000,240,74);
+assert.equal(temperatureSegments(samples,"nozzle").length,2);
+markTemperatureOffline(138000);
+recordTemperature(139000,241,75);
+assert.equal(temperatureSegments(samples,"nozzle").length,3);
+assert.equal(temperatureSegments(samples,"bed").length,3);
+assert.equal(TEMPERATURE_LIVE_GAP_MS,20000);
+assert.equal(TEMPERATURE_BRIDGE_MS,75000);
+"""
+        result = subprocess.run(["node", "-e", script], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("ctx.setLineDash(point.at-prev.at > TEMPERATURE_LIVE_GAP_MS", html)
 
     def test_collection_search_exit_and_scope_controls(self):
         html = p.CloudPage().get_ui()
